@@ -120,6 +120,9 @@ public:
     //! Zooms one step in or out, and keeps the given point of the view in place
     void zoomAt(bool closer, int x, int y);
 
+    //! Moves the top left corner of the view. The coordinates do not depend on the zoom.
+    void setCamera(int x, int y);
+    Point2D camera() const { return { cameraX_, cameraY_ }; }
     void centerOnSquadSpawn();
     void centerOnTile(const rs_knl::TilePoint &targetPt);
     void centerOnEntity(rs_knl::ShootableMapObject *pObj) { if (pObj) centerOnTile(pObj->position()); }

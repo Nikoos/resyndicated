@@ -101,6 +101,12 @@ void MapScene::centerOnSquadSpawn() {
     centerOnTile(targetPt);
 }
 
+void MapScene::setCamera(int x, int y) {
+    cameraX_ = std::max(x, 0);
+    cameraY_ = std::max(y, 0);
+    viewChanged();
+}
+
 void MapScene::setZoom(float z) {
     if (z < 0.25f) z = 0.25f;
     if (z > 3.0f) z = 3.0f;
