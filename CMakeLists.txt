@@ -136,6 +136,6 @@ endif()
 # For all packaging instructions
 # Only in Release mode
 #################################
-if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Release")
+if((WIN32 OR LINUX) AND CMAKE_BUILD_TYPE STREQUAL "Release")
     include(Packing)
 endif()
