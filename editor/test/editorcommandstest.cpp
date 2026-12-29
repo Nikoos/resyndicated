@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <vector>
 
 #include "editor_commands.h"
@@ -45,6 +46,7 @@
 #include "rs-kernel/model/objectivedesc.h"
 #include "rs-kernel/model/train.h"
 #include "rs-kernel/ia/actions.h"
+#include "rs-utils/common.h"
 
 TEST_CASE("Editor Commands for Vehicles and Routes", "[editor][commands][vehicle][requires-data]") {
     rs_eng::AppContext ctx;
@@ -1148,6 +1150,27 @@ TEST_CASE("A removed door lets the peds pass until it is back", "[editor][comman
     SECTION("Destroyed after the mission") {
         f.pMissionMgr->destroyMission();
         f.stack.clear();
+    }
+}
+
+TEST_CASE("New objects do not replace the hidden records of a level", "[editor][commands][requires-data]") {
+    SECTION("Characters") {
+        CommandsFixture f(3);
+        const auto &people = f.m->getRawLevelData().people;
+        for (int i = 0; i < 5; ++i) {
+            const rs_knl::PedInstance *pPed = f.m->spawnPed(rs_knl::PedInstance::kPedTypeCivilian, TilePoint(60, 60, 2), 0);
+            REQUIRE(pPed != nullptr);
+            CHECK(people[pPed->id()].type == 0);
+        }
+    }
+    SECTION("Static objects") {
+        CommandsFixture f(4);
+        const auto &statics = f.m->getRawLevelData().statics;
+        for (int i = 0; i < 5; ++i) {
+            const rs_knl::Static *pStatic = f.m->spawnStatic(0x0D, TilePoint(60, 60, 2));
+            REQUIRE(pStatic != nullptr);
+            CHECK(statics[pStatic->id()].desc == 0);
+        }
     }
 }
 

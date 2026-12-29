@@ -31,6 +31,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <set>
 
@@ -220,6 +221,8 @@ public:
     void insertPed(size_t index, std::unique_ptr<PedInstance> pPed);
     int countFactionAgents(int factionId, PedInstance *pExclude = nullptr);
     int allocateFactionSlot(int factionId, PedInstance *pPed);
+    //! Changes the ids of some peds together, and the AI tactics that target them
+    void renumberPeds(const std::vector<std::pair<PedInstance *, uint16_t>> &newIds);
     int countPlayerAgents() const;
     int findNextFreePlayerSlot() const;
 

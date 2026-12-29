@@ -2984,6 +2984,80 @@ void Mission::clearObjectives() {
     objectives_.clear();
 }
 
+namespace {
+
+//! What a place in a table of the level file holds, from the best one for a new object to the worst
+enum class SlotContent {
+    Free,
+    Hidden,   //!< Not loaded by the game, but kept when the mission is saved
+    Targeted, //!< The ped was removed, but an AI tactic still targets it: a new one would take this role
+    Used
+};
+
+//! Returns the way an AI tactic refers to a ped
+uint16_t tacticPedOffset(uint16_t id) {
+    return static_cast<uint16_t>(2 + id * sizeof(LevelData::People));
+}
+
+bool isPedTactic(const LevelData::AITactic &tactic) {
+    return tactic.mode == LevelData::kAITacticModeAssassinatePed || tactic.mode == LevelData::kAITacticModePersuadePed ||
+           (tactic.mode == LevelData::kAITacticModeAgentCommand && tactic.sub_mode == LevelData::kAITacticCmdFollowEntity);
+}
+
+std::vector<SlotContent> describePedSlots(const LevelData::LevelDataAll &data, const std::vector<PedInstance *> &peds,
+                                          const PedInstance *pExclude) {
+    std::vector<SlotContent> slots(std::size(data.people), SlotContent::Free);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const LevelData::People &people = data.people[i];
+        if (people.type != 0 && people.location == LevelData::kPeopleLocNotVisible) slots[i] = SlotContent::Hidden;
+    }
+    for (const LevelData::AITactic &tactic : data.tactics.entries) {
+        const uint16_t offset = rs_utl::READ_LE_UINT16(tactic.param1);
+        const size_t slot = offset / sizeof(LevelData::People);
+        if (isPedTactic(tactic) && slot < slots.size() && offset == tacticPedOffset(static_cast<uint16_t>(slot))) {
+            slots[slot] = SlotContent::Targeted;
+        }
+    }
+    for (const PedInstance *pPed : peds) {
+        if (pPed && pPed != pExclude && pPed->id() < slots.size()) slots[pPed->id()] = SlotContent::Used;
+    }
+    return slots;
+}
+
+/*!
+ * Finds the best place for a new object in [first, end[.
+ * \param worst The places that are worse than this one are refused
+ * \return -1 if there is none
+ */
+int findFreeSlot(const std::vector<SlotContent> &slots, size_t first, size_t end, SlotContent worst = SlotContent::Targeted) {
+    const auto it = std::min_element(slots.begin() + first, slots.begin() + end);
+    return *it <= worst ? static_cast<int>(it - slots.begin()) : -1;
+}
+
+//! Finds a place for a ped who is not an agent: the first 64 ones are for the squads
+int findFreeCivilianSlot(const std::vector<SlotContent> &slots) {
+    for (const SlotContent worst : { SlotContent::Free, SlotContent::Hidden, SlotContent::Targeted }) {
+        int id = findFreeSlot(slots, 64, slots.size(), worst);
+        if (id < 0) id = findFreeSlot(slots, 8, 64, worst);
+        if (id >= 0) return id;
+    }
+    return -1;
+}
+
+} // namespace
+
+void Mission::renumberPeds(const std::vector<std::pair<PedInstance *, uint16_t>> &newIds) {
+    // Each tactic changes once: a ped may get the old id of another one
+    for (LevelData::AITactic &tactic : rawLevelData_.tactics.entries) {
+        if (!isPedTactic(tactic)) continue;
+        const uint16_t target = rs_utl::READ_LE_UINT16(tactic.param1);
+        const auto it = std::find_if(newIds.begin(), newIds.end(),
+                                     [target](const auto &change) { return target == tacticPedOffset(change.first->id()); });
+        if (it != newIds.end()) rs_utl::WRITE_LE_UINT16(tactic.param1, tacticPedOffset(it->second));
+    }
+    for (const auto &[pPed, newId] : newIds) pPed->setId(newId);
+}
+
 PedInstance* Mission::spawnPed(PedInstance::PedType type, const TilePoint &pos, uint8_t orientation, uint16_t baseAnim, int factionId) {
     if (!p_map_) return nullptr;
     if (peds_.size() >= 256) return nullptr;
@@ -2998,32 +3072,12 @@ PedInstance* Mission::spawnPed(PedInstance::PedType type, const TilePoint &pos, 
             return nullptr;
         }
     } else {
-        std::set<uint16_t> usedIds;
-        for (PedInstance *p : peds_) {
-            if (p) usedIds.insert(p->id());
-        }
-        // For non-agents, prefer slots >= 64 so we don't occupy faction blocks 8..63
-        if (type != PedInstance::kPedTypeAgent) {
-            newId = 64;
-            while (newId <= 255 && usedIds.find(newId) != usedIds.end()) {
-                newId++;
-            }
-            if (newId > 255) {
-                // If >= 64 is exhausted, fallback to 8..63
-                newId = 8;
-                while (newId < 64 && usedIds.find(newId) != usedIds.end()) {
-                    newId++;
-                }
-            }
-        } else {
-            newId = 8;
-            while (newId <= 255 && usedIds.find(newId) != usedIds.end()) {
-                newId++;
-            }
-        }
-        if (newId > 255 || usedIds.find(newId) != usedIds.end()) {
+        const std::vector<SlotContent> slots = describePedSlots(rawLevelData_, peds_, nullptr);
+        const int freeId = type != PedInstance::kPedTypeAgent ? findFreeCivilianSlot(slots) : findFreeSlot(slots, 8, slots.size());
+        if (freeId < 0) {
             return nullptr;
         }
+        newId = static_cast<uint16_t>(freeId);
     }
 
     int speed = PedManager::getDefaultSpeed(type);
@@ -3130,48 +3184,38 @@ int Mission::allocateFactionSlot(int factionId, PedInstance *pPed) {
     uint16_t startSlot = static_cast<uint16_t>(factionId * 8);
     uint16_t endSlot = startSlot + 7;
 
-    // Collect all ped IDs currently in use
     std::unordered_map<uint16_t, PedInstance*> idMap;
     for (PedInstance *p : peds_) {
         if (p && p != pPed) {
             idMap[p->id()] = p;
         }
     }
+    const std::vector<SlotContent> slots = describePedSlots(rawLevelData_, peds_, pPed);
 
-    // Pass 1: Check if any slot in [startSlot..endSlot] is completely unused
-    for (uint16_t s = startSlot; s <= endSlot; ++s) {
-        if (idMap.find(s) == idMap.end()) {
-            if (pPed) pPed->setId(s);
-            return s;
-        }
+    // Pass 1: Check if any slot in [startSlot..endSlot] can be used without damage
+    if (const int freeSlot = findFreeSlot(slots, startSlot, endSlot + 1, SlotContent::Hidden); freeSlot >= 0) {
+        if (pPed) renumberPeds({ { pPed, static_cast<uint16_t>(freeSlot) } });
+        return freeSlot;
     }
 
     // Pass 2: If all slots in [startSlot..endSlot] are occupied, find one occupied by a non-agent (civilian, guard, police)
     for (uint16_t s = startSlot; s <= endSlot; ++s) {
         PedInstance *occupant = idMap[s];
         if (occupant && occupant->type() != PedInstance::kPedTypeAgent) {
-            // Find a free slot for the non-agent: prefer slots >= 64, then fallback to 8..63
-            uint16_t newSlot = 64;
-            while (newSlot <= 255 && idMap.find(newSlot) != idMap.end()) {
-                newSlot++;
-            }
-            if (newSlot > 255) {
-                newSlot = 8;
-                while (newSlot < 64 && (idMap.find(newSlot) != idMap.end() || (newSlot >= startSlot && newSlot <= endSlot))) {
-                    newSlot++;
-                }
-            }
-            if (newSlot <= 255 && idMap.find(newSlot) == idMap.end()) {
-                occupant->setId(newSlot);
-                idMap.erase(s);
-                idMap[newSlot] = occupant;
-                if (pPed) pPed->setId(s);
+            const int newSlot = findFreeCivilianSlot(slots);
+            if (newSlot >= 0) {
+                std::vector<std::pair<PedInstance *, uint16_t>> newIds{ { occupant, static_cast<uint16_t>(newSlot) } };
+                if (pPed) newIds.emplace_back(pPed, s);
+                renumberPeds(newIds);
                 return s;
             }
         }
     }
 
-    return -1;
+    // Pass 3: The place of a removed ped who is still a target
+    const int lastSlot = findFreeSlot(slots, startSlot, endSlot + 1);
+    if (pPed && lastSlot >= 0) renumberPeds({ { pPed, static_cast<uint16_t>(lastSlot) } });
+    return lastSlot;
 }
 
 PedInstance* Mission::spawnPlayerAgent(size_t squadSlot, const TilePoint &pos, uint8_t orientation) {
@@ -3420,14 +3464,18 @@ void Mission::moveVehicleToIndex(size_t fromIndex, size_t toIndex) {
 Static* Mission::spawnStatic(uint16_t staticId, const TilePoint &pos, uint16_t baseAnim, uint8_t orientation) {
     if (!p_map_) return nullptr;
 
-    uint16_t newId = 0;
-    std::set<uint16_t> usedIds;
+    std::vector<SlotContent> slots(std::size(rawLevelData_.statics), SlotContent::Free);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const LevelData::Statics &object = rawLevelData_.statics[i];
+        const bool isHidden = object.sub_type == 0x0B || object.sub_type == 0x11 || object.sub_type == 0x1C;
+        if (object.desc != 0 && isHidden) slots[i] = SlotContent::Hidden;
+    }
     for (const auto &s : statics_) {
-        if (s) usedIds.insert(s->id());
+        if (s && s->id() < slots.size()) slots[s->id()] = SlotContent::Used;
     }
-    while (usedIds.find(newId) != usedIds.end() && newId < 400) {
-        newId++;
-    }
+    // Beyond the table, the object is refused when the mission is saved
+    const int freeId = findFreeSlot(slots, 0, slots.size());
+    const uint16_t newId = static_cast<uint16_t>(freeId >= 0 ? static_cast<size_t>(freeId) : slots.size());
 
     LevelData::Statics sref;
     memset(&sref, 0, sizeof(sref));
