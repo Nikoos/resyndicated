@@ -42,6 +42,10 @@ add_dependencies(test-editor bundle_resynd_data)
 if(TARGET rs_imgui_editor_core)
     target_sources(test-editor PRIVATE editingscenetest.cpp edithistorytest.cpp missionsavetest.cpp missionsessiontest.cpp)
     target_link_libraries(test-editor PRIVATE rs_imgui_editor_core)
+    # A shell script takes the place of the game
+    if(UNIX)
+        target_sources(test-editor PRIVATE playtesttest.cpp)
+    endif()
 endif()
 
 if (MSVC)
