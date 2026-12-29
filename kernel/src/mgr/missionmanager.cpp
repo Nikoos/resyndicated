@@ -1065,6 +1065,34 @@ static bool objectivesMatchOriginal(
     return true;
 }
 
+namespace {
+
+//! The export gives new slots to the weapons, but the mission still refers to the file it was loaded from
+class RawSlotGuard {
+public:
+    explicit RawSlotGuard(Mission *pMission) {
+        for (size_t i = 0; i < pMission->numWeaponsOnGround(); ++i) add(pMission->weaponOnGround(i));
+        for (size_t i = 0; i < pMission->numPeds(); ++i) {
+            PedInstance *pPed = pMission->ped(i);
+            for (size_t j = 0; pPed && j < pPed->numWeapons(); ++j) add(pPed->weapon(j));
+        }
+    }
+    ~RawSlotGuard() {
+        for (const auto &[pWeapon, slot] : slots_) pWeapon->setRawSlot(slot);
+    }
+    RawSlotGuard(const RawSlotGuard &) = delete;
+    RawSlotGuard &operator=(const RawSlotGuard &) = delete;
+
+private:
+    void add(WeaponInstance *pWeapon) {
+        if (pWeapon) slots_.emplace_back(pWeapon, pWeapon->rawSlot());
+    }
+
+    std::vector<std::pair<WeaponInstance *, int>> slots_;
+};
+
+} // namespace
+
 bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, const std::string &customPath) {
     if (!pMission) return false;
 
@@ -1604,7 +1632,80 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
         }
     }
 
-    // 4. Scenarios (preserve verbatim when routes unchanged; deterministic ascending pid order otherwise)
+    // 4. Weapons (preserve original slots & inventory chains when unchanged)
+    // The routes and the objectives refer to these slots
+    const RawSlotGuard slotGuard(pMission);
+    if (!weaponsMatchOriginal(origLd, pMission, slotToPed, pedToSlot)) {
+        for (size_t i = 0; i < 512; ++i) {
+            std::memset(&levelData.weapons[i], 0, sizeof(LevelData::Weapons));
+        }
+        for (uint16_t pid = 8; pid < 256; ++pid) {
+            rs_utl::WRITE_LE_UINT16(levelData.people[pid].offset_equipment, 0);
+        }
+        size_t wIdx = 0;
+        for (size_t i = 0; i < pMission->numWeaponsOnGround() && wIdx < 512; ++i, ++wIdx) {
+            WeaponInstance *w = pMission->weaponOnGround(i);
+            if (!w) continue;
+            LevelData::Weapons &wref = levelData.weapons[wIdx];
+            wref.desc = 0x04;
+            wref.type = 0x04;
+            wref.sub_type = weaponTypeToSubType(w->type());
+            wref.mapposx[0] = static_cast<uint8_t>(w->position().ox);
+            wref.mapposx[1] = static_cast<uint8_t>(w->position().tx);
+            wref.mapposy[0] = static_cast<uint8_t>(w->position().oy);
+            wref.mapposy[1] = static_cast<uint8_t>(w->position().ty);
+            rs_utl::WRITE_LE_UINT16(wref.mapposz, static_cast<uint16_t>((w->position().tz << 7) | (w->position().oz & 0x7F)));
+            uint16_t anim = w->getDrawAnimation();
+            rs_utl::WRITE_LE_UINT16(wref.index_current_anim, anim);
+            rs_utl::WRITE_LE_UINT16(wref.index_current_frame, lookupHstaStartFrame(hstaTable, anim));
+            rs_utl::WRITE_LE_INT16(wref.unkn5, static_cast<int16_t>(w->ammoRemaining()));
+            w->setRawSlot(static_cast<int>(wIdx));
+        }
+        for (uint16_t pid = 8; pid < 256; ++pid) {
+            PedInstance *p = const_cast<PedInstance *>(slotToPed[pid]);
+            if (!p || pMission->isHeaderControlledEnemyAgent(p)) continue;
+            uint16_t pedOff = static_cast<uint16_t>(pid * 92 + 2);
+            uint16_t prevInvOff = pedOff;
+            size_t firstPedWIdx = wIdx;
+            size_t emittedCount = 0;
+
+            for (size_t w = 0; w < p->numWeapons() && wIdx < 512; ++w) {
+                WeaponInstance *pw = p->weapon(w);
+                if (!pw) continue;
+                LevelData::Weapons &wref = levelData.weapons[wIdx];
+                wref.desc = 0x05;
+                wref.type = 0x04;
+                wref.sub_type = weaponTypeToSubType(pw->type());
+                rs_utl::WRITE_LE_UINT16(wref.offset_prev_inventory, prevInvOff);
+                rs_utl::WRITE_LE_UINT16(wref.offset_owner, pedOff);
+                if (emittedCount > 0) {
+                    uint16_t curWepOff = static_cast<uint16_t>(0x9562 + wIdx * 36);
+                    rs_utl::WRITE_LE_UINT16(levelData.weapons[wIdx - 1].offset_next_inventory, curWepOff);
+                }
+                wref.mapposx[0] = static_cast<uint8_t>(p->position().ox);
+                wref.mapposx[1] = static_cast<uint8_t>(p->position().tx);
+                wref.mapposy[0] = static_cast<uint8_t>(p->position().oy);
+                wref.mapposy[1] = static_cast<uint8_t>(p->position().ty);
+                rs_utl::WRITE_LE_UINT16(wref.mapposz, static_cast<uint16_t>((p->position().tz << 7) | (p->position().oz & 0x7F)));
+                uint16_t anim = pw->getDrawAnimation();
+                rs_utl::WRITE_LE_UINT16(wref.index_current_anim, anim);
+                rs_utl::WRITE_LE_UINT16(wref.index_current_frame, lookupHstaStartFrame(hstaTable, anim));
+                rs_utl::WRITE_LE_INT16(wref.unkn5, static_cast<int16_t>(pw->ammoRemaining()));
+
+                pw->setRawSlot(static_cast<int>(wIdx));
+                prevInvOff = static_cast<uint16_t>(0x9562 + wIdx * 36);
+                ++emittedCount;
+                ++wIdx;
+            }
+
+            if (emittedCount > 0) {
+                rs_utl::WRITE_LE_UINT16(levelData.people[pid].offset_equipment,
+                                        static_cast<uint16_t>(0x9562 + firstPedWIdx * 36));
+            }
+        }
+    }
+
+    // 5. Scenarios (preserve verbatim when routes unchanged; deterministic ascending pid order otherwise)
     if (!routesMatchOriginal(origLd, pMission, slotToPed, pedToSlot, vehToSlot)) {
         for (size_t i = 0; i < 2048; ++i) {
             std::memset(&levelData.scenarios[i], 0, sizeof(LevelData::Scenarios));
@@ -1741,7 +1842,7 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
         }
     }
 
-    // 5. Statics (preserve original slots & un-instantiated original prop types like 0x0B/0x11/0x1C)
+    // 6. Statics (preserve original slots & un-instantiated original prop types like 0x0B/0x11/0x1C)
     std::vector<Static*> slotToStatic(400, nullptr);
     std::vector<bool> staticSlotUsed(400, false);
     for (size_t i = 0; i < pMission->numStatics() && i < 400; ++i) {
@@ -1820,77 +1921,6 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
                 rs_utl::WRITE_LE_UINT16(st.index_current_anim, banim);
             }
             rs_utl::WRITE_LE_UINT16(st.index_current_frame, lookupHstaStartFrame(hstaTable, banim));
-        }
-    }
-
-    // 6. Weapons (preserve original slots & inventory chains when unchanged)
-    if (!weaponsMatchOriginal(origLd, pMission, slotToPed, pedToSlot)) {
-        for (size_t i = 0; i < 512; ++i) {
-            std::memset(&levelData.weapons[i], 0, sizeof(LevelData::Weapons));
-        }
-        for (uint16_t pid = 8; pid < 256; ++pid) {
-            rs_utl::WRITE_LE_UINT16(levelData.people[pid].offset_equipment, 0);
-        }
-        size_t wIdx = 0;
-        for (size_t i = 0; i < pMission->numWeaponsOnGround() && wIdx < 512; ++i, ++wIdx) {
-            WeaponInstance *w = pMission->weaponOnGround(i);
-            if (!w) continue;
-            LevelData::Weapons &wref = levelData.weapons[wIdx];
-            wref.desc = 0x04;
-            wref.type = 0x04;
-            wref.sub_type = weaponTypeToSubType(w->type());
-            wref.mapposx[0] = static_cast<uint8_t>(w->position().ox);
-            wref.mapposx[1] = static_cast<uint8_t>(w->position().tx);
-            wref.mapposy[0] = static_cast<uint8_t>(w->position().oy);
-            wref.mapposy[1] = static_cast<uint8_t>(w->position().ty);
-            rs_utl::WRITE_LE_UINT16(wref.mapposz, static_cast<uint16_t>((w->position().tz << 7) | (w->position().oz & 0x7F)));
-            uint16_t anim = w->getDrawAnimation();
-            rs_utl::WRITE_LE_UINT16(wref.index_current_anim, anim);
-            rs_utl::WRITE_LE_UINT16(wref.index_current_frame, lookupHstaStartFrame(hstaTable, anim));
-            rs_utl::WRITE_LE_INT16(wref.unkn5, static_cast<int16_t>(w->ammoRemaining()));
-            w->setRawSlot(static_cast<int>(wIdx));
-        }
-        for (uint16_t pid = 8; pid < 256; ++pid) {
-            PedInstance *p = const_cast<PedInstance *>(slotToPed[pid]);
-            if (!p || pMission->isHeaderControlledEnemyAgent(p)) continue;
-            uint16_t pedOff = static_cast<uint16_t>(pid * 92 + 2);
-            uint16_t prevInvOff = pedOff;
-            size_t firstPedWIdx = wIdx;
-            size_t emittedCount = 0;
-
-            for (size_t w = 0; w < p->numWeapons() && wIdx < 512; ++w) {
-                WeaponInstance *pw = p->weapon(w);
-                if (!pw) continue;
-                LevelData::Weapons &wref = levelData.weapons[wIdx];
-                wref.desc = 0x05;
-                wref.type = 0x04;
-                wref.sub_type = weaponTypeToSubType(pw->type());
-                rs_utl::WRITE_LE_UINT16(wref.offset_prev_inventory, prevInvOff);
-                rs_utl::WRITE_LE_UINT16(wref.offset_owner, pedOff);
-                if (emittedCount > 0) {
-                    uint16_t curWepOff = static_cast<uint16_t>(0x9562 + wIdx * 36);
-                    rs_utl::WRITE_LE_UINT16(levelData.weapons[wIdx - 1].offset_next_inventory, curWepOff);
-                }
-                wref.mapposx[0] = static_cast<uint8_t>(p->position().ox);
-                wref.mapposx[1] = static_cast<uint8_t>(p->position().tx);
-                wref.mapposy[0] = static_cast<uint8_t>(p->position().oy);
-                wref.mapposy[1] = static_cast<uint8_t>(p->position().ty);
-                rs_utl::WRITE_LE_UINT16(wref.mapposz, static_cast<uint16_t>((p->position().tz << 7) | (p->position().oz & 0x7F)));
-                uint16_t anim = pw->getDrawAnimation();
-                rs_utl::WRITE_LE_UINT16(wref.index_current_anim, anim);
-                rs_utl::WRITE_LE_UINT16(wref.index_current_frame, lookupHstaStartFrame(hstaTable, anim));
-                rs_utl::WRITE_LE_INT16(wref.unkn5, static_cast<int16_t>(pw->ammoRemaining()));
-
-                pw->setRawSlot(static_cast<int>(wIdx));
-                prevInvOff = static_cast<uint16_t>(0x9562 + wIdx * 36);
-                ++emittedCount;
-                ++wIdx;
-            }
-
-            if (emittedCount > 0) {
-                rs_utl::WRITE_LE_UINT16(levelData.people[pid].offset_equipment,
-                                        static_cast<uint16_t>(0x9562 + firstPedWIdx * 36));
-            }
         }
     }
 
