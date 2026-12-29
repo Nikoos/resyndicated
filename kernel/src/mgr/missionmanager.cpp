@@ -1360,14 +1360,20 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
                                      (origHp <= 0 && origP.location == LevelData::kPeopleLocAboveWalkSurf));
         if (p->isDead()) {
             pedref.state = origDead ? origP.state : LevelData::kPeopleStateDead;
+            // The original files give this status to the dead characters
+            if (!origDead) pedref.status = 0x1A;
             rs_utl::WRITE_LE_INT16(pedref.health, origDead ? static_cast<int16_t>(origHp) : static_cast<int16_t>(p->health()));
         } else {
             pedref.state = p->initialLevelState();
+            if (origDead) {
+                pedref.status = 0x00;
+                pedref.unkn14[5] = 0x00;
+            }
             if (p->type() == PedInstance::kPedTypeAgent) {
                 pedref.state &= static_cast<uint8_t>(~LevelData::kPeopleStateWalking);
             } else if (p->scriptSteps().empty() && !p->inVehicle()) {
                 bool walkNow = (pedref.state & LevelData::kPeopleStateWalking) != 0;
-                bool walkOrig = sameOrig && ((origP.state & LevelData::kPeopleStateWalking) != 0);
+                bool walkOrig = sameOrig && !origDead && ((origP.state & LevelData::kPeopleStateWalking) != 0);
                 if (!sameOrig || walkNow != walkOrig) {
                     if (walkNow) {
                         pedref.status = 0x1D;
@@ -1422,11 +1428,11 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
             bAnim = PedManager::getDefaultBaseAnim(p->type());
         }
         bool preserveOrigAnim = sameOrig && rs_utl::READ_LE_UINT16(origP.index_base_anim) == bAnim &&
-                                origP.orientation == pedref.orientation;
+                                origP.orientation == pedref.orientation && origDead == p->isDead();
         if (!preserveOrigAnim) {
             rs_utl::WRITE_LE_UINT16(pedref.index_base_anim, bAnim);
             uint16_t dirIdx = static_cast<uint16_t>(((p->direction() + 0x10) & 0xE0) >> 5);
-            uint16_t curAnim = static_cast<uint16_t>(bAnim + dirIdx);
+            uint16_t curAnim = static_cast<uint16_t>(p->isDead() ? p->getDrawAnimation() : bAnim + dirIdx);
             rs_utl::WRITE_LE_UINT16(pedref.index_current_anim, curAnim);
             rs_utl::WRITE_LE_UINT16(pedref.index_current_frame, lookupHstaStartFrame(hstaTable, curAnim));
         }
