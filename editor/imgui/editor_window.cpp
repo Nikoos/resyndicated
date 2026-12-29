@@ -372,6 +372,8 @@ void EditorWindow::openSaveDialog(bool isSaveAs) {
     nextAction_ = nullptr;
     if (!session_.mission()) return;
 
+    // Its answer is for the form that is replaced here
+    folderDialog_.cancel();
     const SaveTarget target = session_.currentTarget();
     saveForm_ = { isSaveAs, target.folder.string(), target.missionId, target.mapId, session_.planSave(target), session_.validate() };
     mustShowSaveDialog_ = true;
