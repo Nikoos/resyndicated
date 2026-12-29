@@ -51,6 +51,10 @@ public:
 
     //! Draws the view. The buffer must hold viewWidth() * viewHeight() pixels, in 0xAARRGGBB format.
     void render(uint32_t *pixels);
+    //! First part of render(): everything that does not depend on the tile under the mouse
+    void renderMap(uint32_t *pixels);
+    //! Second part: the entities that the map hides. If the mission changed, call renderMap() again first.
+    void renderObscuredEntities(uint32_t *pixels);
     //! Draws a box around the selected entity
     void renderSelectedEntityBox(uint32_t *pixels);
 
@@ -173,6 +177,7 @@ protected:
         int squadSpawnIdx = -1;
     };
 
+    //! Filled by renderMap(). The objects may not exist any more once the mission changes.
     std::vector<ObscuredOverlayItem> obscuredOverlays_;
 
     rs_knl::Mission *pMission_ = nullptr;

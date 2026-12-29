@@ -208,6 +208,12 @@ bool MapScene::isBuildingOrStructureTile(rs_knl::Map *pMap, int tx, int ty, int 
 }
 
 void MapScene::render(uint32_t *pixels) {
+    renderMap(pixels);
+    renderObscuredEntities(pixels);
+}
+
+void MapScene::renderMap(uint32_t *pixels) {
+    obscuredOverlays_.clear();
     // Fill background with dark cyberpunk grid color (#141914)
     std::fill(pixels, pixels + viewWidth_ * viewHeight_, 0xFF141914);
 
@@ -247,7 +253,6 @@ void MapScene::render(uint32_t *pixels) {
                static_cast<uint32_t>(tz & 0xFF);
     };
 
-    obscuredOverlays_.clear();
     std::unordered_map<uint32_t, std::vector<ViewportEntityItem>> entityBuckets;
     int margin = static_cast<int>(128 * zoom_);
 
@@ -267,8 +272,7 @@ void MapScene::render(uint32_t *pixels) {
             roofAx = roofPt.x;
             roofAy = roofPt.y;
         }
-        bool isHov = (currentTilePos_.tx == obj->tileX() && currentTilePos_.ty == obj->tileY());
-        obscuredOverlays_.push_back({ obj, ax, ay, roofAx, roofAy, drawZ, roofZ, col, isSel, isHov, isVeh, -1 });
+        obscuredOverlays_.push_back({ obj, ax, ay, roofAx, roofAy, drawZ, roofZ, col, isSel, false, isVeh, -1 });
         return true;
     };
 
@@ -522,7 +526,9 @@ void MapScene::render(uint32_t *pixels) {
             }
         }
     }
+}
 
+void MapScene::renderObscuredEntities(uint32_t *pixels) {
     // Option 1: Render Obscured Entities Overlay (Guideline, roof diamond, ground dashed footprint, X-ray ghost sprite)
     auto drawVerticalDashedLine = [&](uint32_t *buf, int bw, int bh, int x, int y1, int y2, uint32_t color) {
         if (x < 0 || x >= bw) return;
@@ -535,7 +541,8 @@ void MapScene::render(uint32_t *pixels) {
         }
     };
 
-    for (const auto &item : obscuredOverlays_) {
+    for (auto &item : obscuredOverlays_) {
+        item.isHovered = currentTilePos_.tx == item.obj->tileX() && currentTilePos_.ty == item.obj->tileY();
         // Obscured actors/vehicles marker (grid square) underneath them, consistent with visible actors but faded
         uint8_t markerAlpha = item.isSelected ? 220 : (item.isHovered ? 190 : 130);
         drawDiamondOutlineAlpha(pixels, viewWidth_, viewHeight_, item.groundAnchorX, item.groundAnchorY, item.outlineCol, markerAlpha);

@@ -50,7 +50,8 @@ public:
     bool isTileHovered() const { return isMouseOver_ && hasTarget(); }
 
 protected:
-    void viewChanged() override { isOutdated_ = true; }
+    void viewChanged() override { isMapOutdated_ = areOverlaysOutdated_ = true; }
+    void overlaysChanged() override { areOverlaysOutdated_ = true; }
 
 private:
     struct TextureDeleter {
@@ -64,8 +65,11 @@ private:
 
     SDL_Renderer *pRenderer_;
     std::unique_ptr<SDL_Texture, TextureDeleter> pTexture_;
+    //! The map alone, kept because the overlays change with each movement of the mouse
+    std::vector<uint32_t> mapPixels_;
     std::vector<uint32_t> pixels_;
-    bool isOutdated_ = true;
+    bool isMapOutdated_ = true;
+    bool areOverlaysOutdated_ = true;
     //! The view can only be centered once its size is known
     bool mustCenter_ = false;
     bool isMouseOver_ = false;

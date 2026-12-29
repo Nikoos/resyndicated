@@ -82,7 +82,7 @@ void MapView::resize(int width, int height) {
     if (pTexture_ && width == viewWidth() && height == viewHeight()) return;
 
     setViewSize(width, height);
-    pixels_.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
+    mapPixels_.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
     pTexture_.reset(SDL_CreateTexture(pRenderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, height));
     if (pTexture_) {
         // The map is opaque
@@ -127,12 +127,14 @@ void MapView::handleMouse(int x, int y) {
 }
 
 void MapView::updateTexture() {
-    if (!isOutdated_ || !pTexture_) return;
+    if (!areOverlaysOutdated_ || !pTexture_) return;
 
-    render(pixels_.data());
+    if (isMapOutdated_) renderMap(mapPixels_.data());
+    pixels_ = mapPixels_;
+    renderObscuredEntities(pixels_.data());
     renderOverlays(pixels_.data());
     SDL_UpdateTexture(pTexture_.get(), nullptr, pixels_.data(), viewWidth() * static_cast<int>(sizeof(uint32_t)));
-    isOutdated_ = false;
+    isMapOutdated_ = areOverlaysOutdated_ = false;
 }
 
 } // namespace rs_imgui_editor

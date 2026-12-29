@@ -110,6 +110,8 @@ public:
 
 protected:
     bool isDragged(const rs_knl::PedInstance *pPed) const override;
+    //! Called instead of viewChanged() when the mission and the camera are the same: renderMap() is not needed
+    virtual void overlaysChanged() { viewChanged(); }
 
 private:
     enum class Drag { None, Entity, Tile, Stroke, Box };

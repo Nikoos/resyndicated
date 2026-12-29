@@ -285,7 +285,7 @@ void EditingScene::updateTarget(int x, int y) {
 
     const bool isSame = tool_ == Tool::Place ? isSamePosition(previous, currentTilePos_) : isSameCell(previous, currentTilePos_);
     if (hasTarget_ != hadTarget || !isSame) {
-        viewChanged();
+        overlaysChanged();
     }
 }
 
@@ -397,7 +397,7 @@ void EditingScene::dragTile(int x, int y) {
     const TilePoint destination(dragStart_.tx + mouse.tx - pressPoint_.tx, dragStart_.ty + mouse.ty - pressPoint_.ty, dragStart_.tz);
     if (isOnMap(destination)) {
         dragEnd_ = destination;
-        viewChanged();
+        overlaysChanged();
     }
 }
 
