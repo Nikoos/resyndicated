@@ -29,26 +29,25 @@
 
 #include <SDL3/SDL_render.h>
 
-#include "map_scene.h"
+#include "editing_scene.h"
 
 namespace rs_imgui_editor {
 
 /*!
  * Shows a mission in the current Dear ImGui window and handles the mouse.
  */
-class MapView : public rs_win_editor::MapScene {
+class MapView : public EditingScene {
 public:
-    explicit MapView(SDL_Renderer *pRenderer) : pRenderer_(pRenderer) {}
+    MapView(SDL_Renderer *pRenderer, rs_win_editor::EditorCommandStack &commands)
+        : EditingScene(commands), pRenderer_(pRenderer) {}
 
-    //! Must be called with null before the mission is destroyed
     void setMission(rs_knl::Mission *pMission, int missionId) override;
 
     //! Fills the space left in the current window
     void show();
 
     //! True when the mouse is over a tile of the map
-    bool isTileHovered() const { return isTileHovered_; }
-    const rs_knl::TilePoint &hoveredTile() const { return currentTilePos_; }
+    bool isTileHovered() const { return isMouseOver_ && hasTarget(); }
 
 protected:
     void viewChanged() override { isOutdated_ = true; }
@@ -69,7 +68,7 @@ private:
     bool isOutdated_ = true;
     //! The view can only be centered once its size is known
     bool mustCenter_ = false;
-    bool isTileHovered_ = false;
+    bool isMouseOver_ = false;
 
     bool isPanning_ = false;
     Point2D panStartMouse_ = { 0, 0 };

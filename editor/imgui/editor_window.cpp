@@ -22,8 +22,10 @@
 
 #include "editor_window.h"
 
+#include <algorithm>
 #include <format>
 #include <stdexcept>
+#include <utility>
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
@@ -33,7 +35,9 @@
 #include "imgui.h"
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
+#include "misc/cpp/imgui_stdlib.h"
 
+#include "tile_rasterizer.h"
 #include "rs-engine/ui/settings_dialog.h"
 #include "rs-kernel/model/ped.h"
 #include "rs-kernel/model/static.h"
@@ -45,11 +49,17 @@
 namespace rs_imgui_editor {
 
 using rs_win_editor::MapScene;
+using rs_win_editor::TileCategory;
+using rs_win_editor::TileRasterizer;
+using rs_win_editor::ValidationReport;
+using rs_win_editor::ValidationSeverity;
 
 namespace {
 
 constexpr const char *kTitle = "ReSyndicated Editor - " RS_VERSION_STRING;
 constexpr const char *kOpenDialog = "Open mission";
+constexpr const char *kSaveDialog = "Save mission";
+constexpr const char *kUnsavedDialog = "Unsaved changes";
 constexpr const char *kErrorDialog = "Error";
 //! Dear ImGui spreads fast key presses and clicks over several frames, and fades the background of the dialogs.
 //! So the window is still drawn for a while after the last event, in frames and in milliseconds.
@@ -73,6 +83,28 @@ constexpr Filter kFilters[] = {
     { "Weapon Drops", &MapScene::isFilterWeapons, &MapScene::setFilterWeapons },
 };
 
+struct ToolButton {
+    Tool tool;
+    const char *label;
+    const char *help;
+};
+
+constexpr ToolButton kTools[] = {
+    { Tool::SelectEntity, "Entity (V)", "Click to select, drag to move" },
+    { Tool::SelectTile, "Tile (T)", "Click to select, drag to move, hold Ctrl to copy" },
+    { Tool::Pencil, "Pencil (P)", "Click or drag to paint tiles" },
+    { Tool::BoxFill, "Box Fill (B)", "Drag to fill a rectangle of tiles" },
+};
+
+//! In the order of TileCategory
+constexpr const char *kTileCategories[] = {
+    "All Tiles", "Ground (Floors)", "Roads & Crossings", "Walls & Barriers", "Roofs", "Stairs & Slopes",
+    "Specials (Rails / Empty)"
+};
+
+constexpr ImVec4 kErrorColor(1.0f, 0.4f, 0.4f, 1.0f);
+constexpr ImVec4 kWarningColor(1.0f, 0.8f, 0.3f, 1.0f);
+
 //! Shows text as it is: it must never be used as a format string
 void showText(const std::string &text) {
     ImGui::TextUnformatted(text.data(), text.data() + text.size());
@@ -91,6 +123,47 @@ const char *describePed(const rs_knl::PedInstance &ped) {
 
 bool isKeyPressed(ImGuiKeyChord chord) {
     return ImGui::Shortcut(chord, ImGuiInputFlags_RouteGlobal);
+}
+
+//! For the commands which are often used several times in a row
+bool isKeyRepeated(ImGuiKeyChord chord) {
+    return ImGui::Shortcut(chord, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat);
+}
+
+void showColoredText(const ImVec4 &color, const std::string &text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    ImGui::PushTextWrapPos(0.0f);
+    showText(text);
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+}
+
+//! Lists the mistakes. Returns the one that the user clicked, or null.
+const rs_win_editor::ValidationIssue *showIssues(const ValidationReport &report) {
+    const rs_win_editor::ValidationIssue *pClicked = nullptr;
+    for (size_t i = 0; i < report.issues.size(); ++i) {
+        const auto &issue = report.issues[i];
+        const bool isError = issue.severity == ValidationSeverity::Error;
+        ImGui::PushID(static_cast<int>(i));
+        const ImVec2 position = ImGui::GetCursorPos();
+        const std::string text = std::format("{}: {}: {}", isError ? "Error" : "Warning", issue.entityDesc, issue.message);
+        const float height = ImGui::CalcTextSize(text.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y;
+        if (ImGui::Selectable("##issue", false, ImGuiSelectableFlags_None, ImVec2(0.0f, height))) pClicked = &issue;
+        ImGui::SetCursorPos(position);
+        showColoredText(isError ? kErrorColor : kWarningColor, text);
+        ImGui::PopID();
+    }
+    return pClicked;
+}
+
+//! Shows a dialog. While canOpen is false, it waits for another one to be closed.
+bool beginDialog(const char *name, bool &mustOpen, bool canOpen) {
+    if (mustOpen && canOpen) {
+        mustOpen = false;
+        ImGui::OpenPopup(name);
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    return ImGui::BeginPopupModal(name, nullptr, ImGuiWindowFlags_AlwaysAutoResize);
 }
 
 } // namespace
@@ -124,7 +197,7 @@ EditorWindow::EditorWindow(MissionSession &session) : session_(session) {
     ImGui_ImplSDL3_InitForSDLRenderer(pWindow_.get(), pRenderer_.get());
     ImGui_ImplSDLRenderer3_Init(pRenderer_.get());
 
-    pMapView_ = std::make_unique<MapView>(pRenderer_.get());
+    pMapView_ = std::make_unique<MapView>(pRenderer_.get(), session_.commands());
     missionIds_ = session_.availableMissions();
 }
 
@@ -134,7 +207,21 @@ EditorWindow::~EditorWindow() {
     ImGui::DestroyContext();
 }
 
+void EditorWindow::leaveMission(std::function<void()> action) {
+    pMapView_->cancel();
+    if (session_.isModified()) {
+        nextAction_ = std::move(action);
+        mustShowUnsavedDialog_ = true;
+    } else {
+        readyAction_ = std::move(action);
+    }
+}
+
 void EditorWindow::openMission(int missionId) {
+    leaveMission([this, missionId]() { loadMission(missionId); });
+}
+
+void EditorWindow::loadMission(int missionId) {
     updateMission(session_.openMission(missionId, error_));
 }
 
@@ -142,12 +229,64 @@ void EditorWindow::updateMission(bool hasChanged) {
     // When nothing changed, keep the position and the filters of the view
     if (hasChanged || !session_.mission()) {
         pMapView_->setMission(session_.mission(), session_.missionId());
+        clearTileTextures();
+        report_ = {};
+        isValidationOpen_ = false;
     }
 }
 
 void EditorWindow::closeMission() {
-    pMapView_->setMission(nullptr, 0);
     session_.closeMission();
+    updateMission(true);
+}
+
+SaveTarget EditorWindow::SaveForm::target() const {
+    return { std::filesystem::path(folder), missionId, mapId };
+}
+
+void EditorWindow::startSaving(bool isSaveAs) {
+    pMapView_->cancel();
+    nextAction_ = nullptr;
+    if (!session_.mission()) return;
+
+    const SaveTarget target = session_.currentTarget();
+    saveForm_ = { isSaveAs, target.folder.string(), target.missionId, target.mapId, session_.planSave(target), session_.validate() };
+    mustShowSaveDialog_ = true;
+}
+
+void EditorWindow::save() {
+    if (session_.save(saveForm_.target(), error_)) {
+        missionIds_ = session_.availableMissions();
+        readyAction_ = std::move(nextAction_);
+    }
+    nextAction_ = nullptr;
+}
+
+void EditorWindow::updateTitle() {
+    std::string title = kTitle;
+    if (session_.mission()) {
+        title = std::format("{}Mission {} - {}", session_.isModified() ? "* " : "", session_.missionId(), kTitle);
+    }
+    if (title != title_) {
+        title_ = std::move(title);
+        SDL_SetWindowTitle(pWindow_.get(), title_.c_str());
+    }
+}
+
+void EditorWindow::clearTileTextures() {
+    for (auto &pTexture : tileTextures_) pTexture.reset();
+}
+
+SDL_Texture *EditorWindow::tileTexture(uint8_t tileId) {
+    auto &pTexture = tileTextures_[tileId];
+    if (!pTexture) {
+        const rs_win_editor::Bitmap image = TileRasterizer::instance().createThumbnail(tileId);
+        pTexture.reset(SDL_CreateTexture(pRenderer_.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, image.width, image.height));
+        if (pTexture) {
+            SDL_UpdateTexture(pTexture.get(), nullptr, image.pixels.data(), image.width * static_cast<int>(sizeof(uint32_t)));
+        }
+    }
+    return pTexture.get();
 }
 
 void EditorWindow::chooseDataFolder() {
@@ -161,6 +300,10 @@ void EditorWindow::chooseDataFolder() {
     }
     updateMission(isLoaded);
     missionIds_ = session_.availableMissions();
+}
+
+void EditorWindow::quit() {
+    leaveMission([this]() { isRunning_ = false; });
 }
 
 void EditorWindow::changeLayer(int delta) {
@@ -179,11 +322,7 @@ void EditorWindow::run() {
             framesToDraw = kFramesAfterEvent;
             lastEventTime = SDL_GetTicks();
         }
-        // The folder dialog has its own event loop, so it can not be opened while drawing
-        if (mustChooseDataFolder_) {
-            mustChooseDataFolder_ = false;
-            chooseDataFolder();
-        }
+        if (readyAction_) std::exchange(readyAction_, nullptr)();
         drawFrame();
         if (framesToDraw > 0) --framesToDraw;
     }
@@ -196,7 +335,7 @@ bool EditorWindow::processEvents(bool wait) {
     while (hasEvent) {
         ImGui_ImplSDL3_ProcessEvent(&event);
         if (event.type == SDL_EVENT_QUIT) {
-            isRunning_ = false;
+            quit();
         }
         hasEvent = SDL_PollEvent(&event);
     }
@@ -213,8 +352,12 @@ void EditorWindow::drawFrame() {
     }
     showMenuBar();
     showLayout();
+    showValidation();
     showOpenDialog();
+    showUnsavedDialog();
+    showSaveDialog();
     showErrorDialog();
+    updateTitle();
 
     ImGui::Render();
     const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
@@ -228,15 +371,31 @@ void EditorWindow::drawFrame() {
 void EditorWindow::handleShortcuts() {
     // Same keys as the Win32 editor
     if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_O)) mustShowOpenDialog_ = true;
-    if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_W)) closeMission();
-    if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_Comma)) mustChooseDataFolder_ = true;
-    if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_Q)) isRunning_ = false;
+    if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_W)) leaveMission([this]() { closeMission(); });
+    if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_S)) startSaving(false);
+    if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_Comma)) leaveMission([this]() { chooseDataFolder(); });
+    if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_Q)) quit();
+
+    if (isKeyRepeated(ImGuiMod_Ctrl | ImGuiKey_Z)) pMapView_->undo();
+    if (isKeyRepeated(ImGuiMod_Ctrl | ImGuiKey_Y)) pMapView_->redo();
+    if (isKeyPressed(ImGuiKey_Delete)) pMapView_->deleteSelection();
+    if (isKeyPressed(ImGuiKey_V)) pMapView_->setTool(Tool::SelectEntity);
+    if (isKeyPressed(ImGuiKey_T)) pMapView_->setTool(Tool::SelectTile);
+    if (isKeyPressed(ImGuiKey_P)) pMapView_->setTool(Tool::Pencil);
+    if (isKeyPressed(ImGuiKey_B)) pMapView_->setTool(Tool::BoxFill);
+    if (isKeyPressed(ImGuiMod_Shift | ImGuiKey_PageUp) || isKeyPressed(ImGuiMod_Shift | ImGuiKey_RightBracket)) {
+        pMapView_->moveSelection(1);
+    }
+    if (isKeyPressed(ImGuiMod_Shift | ImGuiKey_PageDown) || isKeyPressed(ImGuiMod_Shift | ImGuiKey_LeftBracket)) {
+        pMapView_->moveSelection(-1);
+    }
+    if (isKeyPressed(ImGuiMod_Alt | ImGuiKey_L)) pMapView_->setLayerAutomatic(!pMapView_->isLayerAutomatic());
 
     if (isKeyPressed(ImGuiKey_PageUp) || isKeyPressed(ImGuiKey_RightBracket)) changeLayer(1);
     if (isKeyPressed(ImGuiKey_PageDown) || isKeyPressed(ImGuiKey_LeftBracket)) changeLayer(-1);
     if (isKeyPressed(ImGuiKey_Z)) pMapView_->setSliceView(!pMapView_->isSliceView());
     if (isKeyPressed(ImGuiKey_Home)) pMapView_->centerOnSquadSpawn();
-    if (isKeyPressed(ImGuiKey_Escape)) pMapView_->setSelectedEntity(nullptr);
+    if (isKeyPressed(ImGuiKey_Escape)) pMapView_->clearSelection();
 
     if (isKeyPressed(ImGuiKey_Equal) || isKeyPressed(ImGuiKey_KeypadAdd)) pMapView_->zoomIn();
     if (isKeyPressed(ImGuiKey_Minus) || isKeyPressed(ImGuiKey_KeypadSubtract)) pMapView_->zoomOut();
@@ -251,11 +410,32 @@ void EditorWindow::showMenuBar() {
 
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("Open Mission...", "Ctrl+O", false, session_.isDataLoaded())) mustShowOpenDialog_ = true;
-        if (ImGui::MenuItem("Close Mission", "Ctrl+W", false, hasMission)) closeMission();
+        if (ImGui::MenuItem("Close Mission", "Ctrl+W", false, hasMission)) leaveMission([this]() { closeMission(); });
+        if (ImGui::MenuItem("Save Mission...", "Ctrl+S", false, hasMission)) startSaving(false);
+        if (ImGui::MenuItem("Save As...", nullptr, false, hasMission)) startSaving(true);
         ImGui::Separator();
-        if (ImGui::MenuItem("Data Folder...", "Ctrl+,")) mustChooseDataFolder_ = true;
+        if (ImGui::MenuItem("Data Folder...", "Ctrl+,")) leaveMission([this]() { chooseDataFolder(); });
         ImGui::Separator();
-        if (ImGui::MenuItem("Quit", "Ctrl+Q")) isRunning_ = false;
+        if (ImGui::MenuItem("Quit", "Ctrl+Q")) quit();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Edit", hasMission)) {
+        const auto &commands = session_.commands();
+        const std::string undoLabel = std::format("Undo {}###undo", commands.getUndoDescription());
+        const std::string redoLabel = std::format("Redo {}###redo", commands.getRedoDescription());
+        if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, commands.canUndo())) pMapView_->undo();
+        if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, commands.canRedo())) pMapView_->redo();
+        ImGui::Separator();
+        const bool hasSelection = pMapView_->hasSelection();
+        if (ImGui::MenuItem("Delete", "Del", false, hasSelection)) pMapView_->deleteSelection();
+        if (ImGui::MenuItem("Raise", "Shift+PgUp", false, hasSelection)) pMapView_->moveSelection(1);
+        if (ImGui::MenuItem("Lower", "Shift+PgDn", false, hasSelection)) pMapView_->moveSelection(-1);
+        if (ImGui::MenuItem("Deselect", "Esc", false, hasSelection)) pMapView_->clearSelection();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Validate Mission")) {
+            report_ = session_.validate();
+            isValidationOpen_ = true;
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View", hasMission)) {
@@ -266,6 +446,9 @@ void EditorWindow::showMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem("Layer Up", "PgUp / ]")) changeLayer(1);
         if (ImGui::MenuItem("Layer Down", "PgDn / [")) changeLayer(-1);
+        if (ImGui::MenuItem("Automatic Layer", "Alt+L", pMapView_->isLayerAutomatic())) {
+            pMapView_->setLayerAutomatic(!pMapView_->isLayerAutomatic());
+        }
         if (ImGui::MenuItem("Slice View", "Z", pMapView_->isSliceView())) {
             pMapView_->setSliceView(!pMapView_->isSliceView());
         }
@@ -322,6 +505,12 @@ void EditorWindow::showInformation() {
     rs_knl::Mission *pMission = session_.mission();
     if (!pMission) return;
 
+    showTools();
+    if (pMapView_->tool() != Tool::SelectEntity) {
+        showTilePalette();
+        return;
+    }
+
     ImGui::SeparatorText("Mission");
     showText(std::format("Mission: {}", session_.missionId()));
     showText(std::format("Map: {}", pMission->map()->id()));
@@ -333,6 +522,73 @@ void EditorWindow::showInformation() {
 
     ImGui::SeparatorText("Selection");
     showSelectedEntity();
+}
+
+void EditorWindow::showTools() {
+    ImGui::SeparatorText("Tools");
+    int column = 0;
+    for (const ToolButton &button : kTools) {
+        if (column++ % 2 != 0) ImGui::SameLine(ImGui::GetContentRegionAvail().x / 2.0f);
+        if (ImGui::RadioButton(button.label, pMapView_->tool() == button.tool)) pMapView_->setTool(button.tool);
+        ImGui::SetItemTooltip("%s", button.help);
+    }
+}
+
+void EditorWindow::showTilePalette() {
+    TileRasterizer &tiles = TileRasterizer::instance();
+    ImGui::SeparatorText("Tiles");
+    if (pMapView_->hasSelectedTile()) {
+        const rs_knl::TilePoint &tile = pMapView_->selectedTile();
+        showText(std::format("Selected: {}, {}, {}", tile.tx, tile.ty, tile.tz));
+    }
+    const uint8_t brush = pMapView_->brush();
+    showText(std::format("Tile #{:03}: {}{}", brush, tiles.getTileTypeName(tiles.getTile(brush).type),
+                         tiles.isTileWalkableSurface(brush) ? ", walkable" : ""));
+
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::Combo("##category", &tileCategory_, kTileCategories, IM_ARRAYSIZE(kTileCategories));
+    if (!ImGui::BeginChild("tiles")) {
+        ImGui::EndChild();
+        return;
+    }
+
+    const std::vector<uint8_t> ids = tiles.getTilesForCategory(static_cast<TileCategory>(tileCategory_));
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const ImVec2 size(ImGui::GetFontSize() * 3.6f, ImGui::GetFontSize() * 2.7f);
+    const float step = size.x + 2.0f * style.FramePadding.x + style.ItemSpacing.x;
+    const int columns = std::max(static_cast<int>((ImGui::GetContentRegionAvail().x + style.ItemSpacing.x) / step), 1);
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const uint8_t id = ids[i];
+        if (i % static_cast<size_t>(columns) != 0) ImGui::SameLine();
+        ImGui::PushID(id);
+        const bool isBrush = id == brush;
+        if (isBrush) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
+        if (ImGui::ImageButton("tile", reinterpret_cast<ImTextureID>(tileTexture(id)), size)) {
+            // Choosing a tile means that it is about to be painted
+            if (!pMapView_->isPaintingTool()) pMapView_->setTool(Tool::Pencil);
+            pMapView_->setBrush(id);
+        }
+        if (isBrush) ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("#%03d %s", id, tiles.getTileTypeName(tiles.getTile(id).type).c_str());
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+}
+
+void EditorWindow::showValidation() {
+    if (!isValidationOpen_) return;
+
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 36.0f, ImGui::GetFontSize() * 20.0f), ImGuiCond_Appearing);
+    if (ImGui::Begin("Validation", &isValidationOpen_, ImGuiWindowFlags_NoCollapse)) {
+        if (ImGui::Button("Check again")) report_ = session_.validate();
+        ImGui::SameLine();
+        showText(std::format("{} error(s), {} warning(s)", report_.errorCount, report_.warningCount));
+        if (ImGui::BeginChild("issues", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders)) {
+            if (const auto *pIssue = showIssues(report_)) pMapView_->centerOnTile(pIssue->position);
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
 }
 
 void EditorWindow::showSelectedEntity() {
@@ -363,23 +619,99 @@ void EditorWindow::showSelectedEntity() {
 void EditorWindow::showStatusBar() {
     if (!session_.mission()) return;
 
+    const bool isAutomatic = pMapView_->isPaintingTool() && pMapView_->isLayerAutomatic();
     std::string text = std::format("Layer {}{}   Zoom {:.0f}%", pMapView_->activeZ(),
-                                   pMapView_->isSliceView() ? " (slice)" : "", pMapView_->zoom() * 100.0f);
+                                   pMapView_->isSliceView() ? " (slice)" : isAutomatic ? " (automatic)" : "",
+                                   pMapView_->zoom() * 100.0f);
     if (pMapView_->isTileHovered()) {
-        const rs_knl::TilePoint &tile = pMapView_->hoveredTile();
+        const rs_knl::TilePoint &tile = pMapView_->target();
         text += std::format("   TX:{:02} TY:{:02} TZ:{:02}", tile.tx, tile.ty, tile.tz);
     }
     ImGui::AlignTextToFramePadding();
     showText(text);
 }
 
-void EditorWindow::showOpenDialog() {
-    if (mustShowOpenDialog_) {
-        mustShowOpenDialog_ = false;
-        ImGui::OpenPopup(kOpenDialog);
+void EditorWindow::showUnsavedDialog() {
+    if (!beginDialog(kUnsavedDialog, mustShowUnsavedDialog_, error_.empty())) return;
+
+    showText(std::format("Mission {} has changes that are not saved.", session_.missionId()));
+    if (ImGui::Button("Save...")) {
+        ImGui::CloseCurrentPopup();
+        auto action = std::move(nextAction_);
+        startSaving(false);
+        nextAction_ = std::move(action);
     }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(kOpenDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::SameLine();
+    const bool isDiscarded = ImGui::Button("Discard changes");
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        nextAction_ = nullptr;
+        ImGui::CloseCurrentPopup();
+    }
+    if (isDiscarded) {
+        readyAction_ = std::exchange(nextAction_, nullptr);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void EditorWindow::showSaveDialog() {
+    if (!beginDialog(kSaveDialog, mustShowSaveDialog_, error_.empty())) return;
+
+    const float width = ImGui::GetFontSize() * 34.0f;
+    ImGui::Dummy(ImVec2(width, 0.0f));
+    if (saveForm_.isSaveAs) {
+        bool hasChanged = ImGui::InputText("Folder", &saveForm_.folder);
+        hasChanged |= ImGui::InputInt("Mission", &saveForm_.missionId);
+        hasChanged |= ImGui::InputInt("Map", &saveForm_.mapId);
+        if (hasChanged) saveForm_.plan = session_.planSave(saveForm_.target());
+    } else {
+        showText(saveForm_.folder);
+    }
+
+    const SavePlan &plan = saveForm_.plan;
+    ImGui::SeparatorText("Files");
+    for (const SavePlan::File &file : plan.files) {
+        const std::string name = file.path.filename().string();
+        if (file.exists) {
+            showColoredText(kWarningColor, std::format("{} (will be replaced)", name));
+        } else {
+            showText(std::format("{} (new)", name));
+        }
+    }
+    if (!plan.missionsWithSameMap.empty()) {
+        std::string text = "The map is also used by the missions:";
+        for (int id : plan.missionsWithSameMap) text += std::format(" {}", id);
+        showColoredText(kWarningColor, text);
+    }
+    if (!plan.problem.empty()) showColoredText(kErrorColor, plan.problem);
+
+    if (saveForm_.report.hasIssues()) {
+        ImGui::SeparatorText("Validation");
+        if (ImGui::BeginChild("issues", ImVec2(width, ImGui::GetFontSize() * 10.0f), ImGuiChildFlags_Borders)) {
+            showIssues(saveForm_.report);
+        }
+        ImGui::EndChild();
+    }
+
+    ImGui::Separator();
+    ImGui::BeginDisabled(!plan.problem.empty());
+    const bool isConfirmed = ImGui::Button(saveForm_.report.hasIssues() ? "Save anyway" : "Save");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const bool isCanceled = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (isConfirmed || isCanceled) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+
+    if (isConfirmed) {
+        save();
+    } else if (isCanceled) {
+        nextAction_ = nullptr;
+    }
+}
+
+void EditorWindow::showOpenDialog() {
+    if (!beginDialog(kOpenDialog, mustShowOpenDialog_, error_.empty())) return;
 
     int chosenId = 0;
     if (ImGui::BeginChild("missions", ImVec2(ImGui::GetFontSize() * 16.0f, ImGui::GetFontSize() * 20.0f),
@@ -403,7 +735,7 @@ void EditorWindow::showErrorDialog() {
     if (!error_.empty() && !ImGui::IsPopupOpen(kErrorDialog)) {
         ImGui::OpenPopup(kErrorDialog);
     }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     if (!ImGui::BeginPopupModal(kErrorDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
     showText(error_);

@@ -32,10 +32,8 @@
 namespace rs_imgui_editor {
 
 void MapView::setMission(rs_knl::Mission *pMission, int missionId) {
-    setSelectedEntity(nullptr);
-    isTileHovered_ = false;
     mustCenter_ = true;
-    MapScene::setMission(pMission, missionId);
+    EditingScene::setMission(pMission, missionId);
 }
 
 void MapView::show() {
@@ -54,11 +52,17 @@ void MapView::show() {
     ImGui::InvisibleButton("map", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle |
                                             ImGuiButtonFlags_MouseButtonRight);
     const ImVec2 mouse = ImGui::GetIO().MousePos;
-    if (mission() && (ImGui::IsItemHovered() || ImGui::IsItemActive())) {
+    isMouseOver_ = mission() && ImGui::IsMousePosValid(&mouse) && (ImGui::IsItemHovered() || ImGui::IsItemActive());
+    if (isMouseOver_) {
         handleMouse(static_cast<int>((mouse.x - origin.x) * pixelsPerPoint),
                     static_cast<int>((mouse.y - origin.y) * pixelsPerPoint));
     } else {
-        isTileHovered_ = false;
+        if (ImGui::IsItemDeactivated() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            // The button was released outside of the map
+            release(ImGui::GetIO().KeyCtrl);
+        }
+        // For example when a dialog opens while a button is held
+        cancel();
         isPanning_ = false;
     }
 
@@ -108,14 +112,12 @@ void MapView::handleMouse(int x, int y) {
         if (isPanning_) startPanning(x, y);
     }
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-        setSelectedEntity(hitTestEntityAtScreen(x, y));
+        press(x, y);
+    } else {
+        hover(x, y);
     }
-
-    rs_knl::TilePoint tile;
-    isTileHovered_ = findTileAtScreen(x, y, &tile);
-    if (isTileHovered_ && (tile.tx != currentTilePos_.tx || tile.ty != currentTilePos_.ty || tile.tz != currentTilePos_.tz)) {
-        currentTilePos_ = tile;
-        viewChanged();
+    if (isBusy() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        release(ImGui::GetIO().KeyCtrl);
     }
 }
 
@@ -123,7 +125,7 @@ void MapView::updateTexture() {
     if (!isOutdated_ || !pTexture_) return;
 
     render(pixels_.data());
-    renderSelectedEntityBox(pixels_.data());
+    renderOverlays(pixels_.data());
     SDL_UpdateTexture(pTexture_.get(), nullptr, pixels_.data(), viewWidth() * static_cast<int>(sizeof(uint32_t)));
     isOutdated_ = false;
 }

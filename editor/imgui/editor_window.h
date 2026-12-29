@@ -23,6 +23,9 @@
 #ifndef EDITOR_IMGUI_EDITOR_WINDOW_H_
 #define EDITOR_IMGUI_EDITOR_WINDOW_H_
 
+#include <array>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,7 +39,7 @@
 namespace rs_imgui_editor {
 
 /*!
- * The main window: menus, map, information panel and status bar.
+ * The main window: menus, map, tools, information panel and status bar.
  */
 class EditorWindow {
 public:
@@ -58,6 +61,21 @@ private:
     struct RendererDeleter {
         void operator()(SDL_Renderer *pRenderer) const { SDL_DestroyRenderer(pRenderer); }
     };
+    struct TextureDeleter {
+        void operator()(SDL_Texture *pTexture) const { SDL_DestroyTexture(pTexture); }
+    };
+
+    //! State of the save dialog
+    struct SaveForm {
+        bool isSaveAs = false;
+        std::string folder;
+        int missionId = 0;
+        int mapId = 0;
+        SavePlan plan;
+        rs_win_editor::ValidationReport report;
+
+        SaveTarget target() const;
+    };
 
     //! Returns true if there was at least one event
     bool processEvents(bool wait);
@@ -66,16 +84,31 @@ private:
     void handleShortcuts();
     void showMenuBar();
     void showLayout();
+    void showTools();
+    void showTilePalette();
     void showInformation();
     void showSelectedEntity();
+    void showValidation();
     void showStatusBar();
     void showOpenDialog();
+    void showSaveDialog();
+    void showUnsavedDialog();
     void showErrorDialog();
 
+    //! Does something that loses the changes which are not saved, once the user agrees
+    void leaveMission(std::function<void()> action);
+    void loadMission(int missionId);
+    void startSaving(bool isSaveAs);
+    void save();
+    void updateTitle();
+    SDL_Texture *tileTexture(uint8_t tileId);
+    //! The colors of the tiles depend on the mission
+    void clearTileTextures();
     void closeMission();
     //! Shows the mission of the session, after an attempt to change it
     void updateMission(bool hasChanged);
     void chooseDataFolder();
+    void quit();
     void changeLayer(int delta);
 
     MissionSession &session_;
@@ -85,8 +118,21 @@ private:
 
     std::vector<int> missionIds_;
     std::string error_;
+    std::string title_;
+    std::array<std::unique_ptr<SDL_Texture, TextureDeleter>, 256> tileTextures_;
+    int tileCategory_ = 0;
+
+    SaveForm saveForm_;
+    //! What to do once the changes are saved or given up
+    std::function<void()> nextAction_;
+    //! What to do before the next frame. An action can destroy textures that the current frame uses,
+    //! or open a system dialog which has its own event loop.
+    std::function<void()> readyAction_;
+    rs_win_editor::ValidationReport report_;
+    bool isValidationOpen_ = false;
     bool mustShowOpenDialog_ = false;
-    bool mustChooseDataFolder_ = false;
+    bool mustShowSaveDialog_ = false;
+    bool mustShowUnsavedDialog_ = false;
     bool isRunning_ = true;
 };
 
