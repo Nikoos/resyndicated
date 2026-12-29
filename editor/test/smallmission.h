@@ -133,9 +133,11 @@ public:
         return pPed;
     }
 
-    //! Writes a palette with other colors. TileRasterizer::setPalette() reads it.
-    void changePalette() const {
-        folder_.write("hpal01.dat", std::vector<uint8_t>(256 * 3, 42));
+    //! Writes a palette with other colors, which depend on a number. TileRasterizer::setPalette() reads it.
+    void changePalette(int seed) const {
+        std::vector<uint8_t> palette(256 * 3);
+        for (size_t i = 0; i < palette.size(); ++i) palette[i] = static_cast<uint8_t>((i + 1) * seed % 64);
+        folder_.write("hpal01.dat", palette);
     }
 
     rs_knl::Mission *get() { return &mission_; }

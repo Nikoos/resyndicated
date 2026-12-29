@@ -926,6 +926,8 @@ TEST_CASE_METHOD(KeptMapFixture, "The map is only drawn again when it changes", 
         return change;
     };
     const Point2D from = screen(6, 6, 0), to = screen(9, 6, 0);
+    // What the fixture did is not checked here
+    lastChange();
 
     SECTION("The mouse moves without a button") {
         for (const Tool tool : { Tool::SelectEntity, Tool::SelectTile, Tool::Pencil, Tool::BoxFill, Tool::Place }) {
@@ -957,6 +959,7 @@ TEST_CASE_METHOD(KeptMapFixture, "The map is only drawn again when it changes", 
     SECTION("A stroke changes the map at once") {
         scene.setTool(Tool::Pencil);
         hover(from);
+        lastChange();
         press(from);
         CHECK(lastChange() == Change::Map);
         hover(to);
@@ -977,6 +980,21 @@ TEST_CASE_METHOD(KeptMapFixture, "The map is only drawn again when it changes", 
         CHECK(lastChange() == Change::Map);
         scene.zoomIn();
         CHECK(lastChange() == Change::Map);
+        scene.centerOnTile(TilePoint(4, 4, 0));
+        CHECK(lastChange() == Change::Map);
+    }
+    SECTION("The filters, the selection and the mission") {
+        for (void (rs_win_editor::MapScene::*setFilter)(bool) :
+             { &EditingScene::setFilterBuildings, &EditingScene::setFilterVehicles, &EditingScene::setFilterCivilians,
+               &EditingScene::setFilterPolice, &EditingScene::setFilterGuards, &EditingScene::setFilterCriminals,
+               &EditingScene::setFilterAgents, &EditingScene::setFilterWeapons, &EditingScene::selectAllFilters }) {
+            (scene.*setFilter)(false);
+            CHECK(lastChange() == Change::Map);
+        }
+        scene.setSelectedEntity(pHidden);
+        CHECK(lastChange() == Change::Map);
+        scene.setMission(mission.get(), 1);
+        CHECK(lastChange() == Change::Map);
     }
 }
 
@@ -990,6 +1008,22 @@ TEST_CASE_METHOD(KeptMapFixture, "A hidden entity stands out under the mouse", "
     const std::vector<uint32_t> after = scene.draw();
     CHECK((after != before));
     CHECK((after == scene.drawAll()));
+
+    // Not for another tile of the same row or column
+    for (const Point2D &other : { screen(8, 10, 0), screen(10, 8, 0) }) {
+        hover(other);
+        REQUIRE((scene.target().tx == 8) != (scene.target().ty == 8));
+        CHECK((scene.draw() == before));
+    }
+
+    // A line joins the selected one to the roof
+    constexpr uint32_t kGold = 0xFFFFD700;
+    std::vector<uint32_t> pixels(kViewWidth * kViewHeight);
+    scene.render(pixels.data());
+    CHECK(std::count(pixels.begin(), pixels.end(), kGold) == 0);
+    scene.setSelectedEntity(pHidden);
+    scene.render(pixels.data());
+    CHECK(std::count(pixels.begin(), pixels.end(), kGold) > 0);
 }
 
 TEST_CASE_METHOD(KeptMapFixture, "The kept map gives the same picture as a complete drawing", "[editor][editing][scene]") {

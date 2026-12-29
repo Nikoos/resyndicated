@@ -136,20 +136,32 @@ TEST_CASE("Tiles are drawn at any scale and place", "[editor][tiles]") {
     constexpr int kWidth = 100;
     constexpr int kHeight = 80;
     constexpr uint8_t kNoTile = 200;
+    constexpr uint8_t kDetailedTile = 201;
     const std::vector<uint32_t> background(kWidth * kHeight, 0xFF336699);
+
+    // The tiles of the small mission are plain, grey and symmetrical: this one shows a wrong row, column or color
+    rs_win_editor::WinTile &detailed = rasterizer.getTile(kDetailedTile);
+    detailed.notAlpha = true;
+    for (int i = 0; i < 64 * 48; ++i) {
+        detailed.pixels[i] = static_cast<uint8_t>(i % 7 == 0 ? 255 : (i * 5 + i / 64 * 3) % 16);
+    }
+    mission.changePalette(11);
+    REQUIRE(rasterizer.setPalette(1));
 
     auto check = [&](float scale) {
         // Inside, over each side, and outside of the picture
         for (const Point2D place : { Point2D{ 10, 10 }, Point2D{ -20, -15 }, Point2D{ 70, 60 }, Point2D{ -400, 0 },
-                                     Point2D{ 0, -400 }, Point2D{ kWidth, 0 }, Point2D{ 0, kHeight } }) {
-            for (const uint8_t tileId : { kGroundTile, kRoofTile, kNoTile }) {
+                                     Point2D{ 0, -400 }, Point2D{ kWidth, 0 }, Point2D{ 0, kHeight }, Point2D{ 0, 0 } }) {
+            for (const uint8_t tileId : { kGroundTile, kRoofTile, kNoTile, kDetailedTile }) {
                 INFO("Tile " << int(tileId) << " at " << place.x << "," << place.y << ", scale " << scale);
                 std::vector<uint32_t> pixels = background;
                 rasterizer.drawTileScaled(pixels.data(), kWidth, kHeight, tileId, place.x, place.y, scale);
                 CHECK((pixels == drawSlowly(background, kWidth, tileId, place.x, place.y, scale, 255)));
-                pixels = background;
-                rasterizer.drawTileScaledAlpha(pixels.data(), kWidth, kHeight, tileId, place.x, place.y, scale, 150);
-                CHECK((pixels == drawSlowly(background, kWidth, tileId, place.x, place.y, scale, 150)));
+                for (const uint8_t alpha : { 150, 190 }) {
+                    pixels = background;
+                    rasterizer.drawTileScaledAlpha(pixels.data(), kWidth, kHeight, tileId, place.x, place.y, scale, alpha);
+                    CHECK((pixels == drawSlowly(background, kWidth, tileId, place.x, place.y, scale, alpha)));
+                }
             }
         }
     };
@@ -171,7 +183,7 @@ TEST_CASE("Tiles are drawn at any scale and place", "[editor][tiles]") {
 
     // Another palette at the same scale
     const uint32_t oldColor = rasterizer.getTile(kGroundTile).bgra[24 * 64 + 32];
-    mission.changePalette();
+    mission.changePalette(23);
     REQUIRE(rasterizer.setPalette(1));
     REQUIRE(rasterizer.getTile(kGroundTile).bgra[24 * 64 + 32] != oldColor);
     check(0.75f);
