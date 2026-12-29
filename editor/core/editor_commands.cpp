@@ -713,12 +713,15 @@ ModifyEntityAttributesCommand::ModifyEntityAttributesCommand(
 
 bool ModifyEntityAttributesCommand::execute() {
     if (!pObj_) return false;
+    if (pMission_) numbering_.begin(*pMission_);
     apply(newAttrs_, false);
+    if (pMission_) numbering_.end(*pMission_);
     return true;
 }
 
 bool ModifyEntityAttributesCommand::undo() {
     if (!pObj_) return false;
+    if (pMission_) numbering_.revert(*pMission_);
     apply(oldAttrs_, true);
     return true;
 }
@@ -743,7 +746,8 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
         }
         if (pPed->type() == rs_knl::PedInstance::kPedTypeAgent && !pPed->isOurAgent()) {
             if (attrs.factionId >= 1 && attrs.factionId <= 7 && attrs.factionId != pPed->factionId()) {
-                if (pMission_) {
+                // After an undo, the agent already has its place in the squad
+                if (pMission_ && pPed->id() / 8 != attrs.factionId) {
                     pMission_->allocateFactionSlot(attrs.factionId, pPed);
                 }
             }

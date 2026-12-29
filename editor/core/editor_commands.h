@@ -409,6 +409,8 @@ private:
     rs_knl::PedInstance *pPreviousDriver_{nullptr};
     std::vector<rs_knl::ScriptStep> oldDriverRoute_;
     std::vector<rs_knl::ScriptStep> newDriverPreviousRoute_;
+    //! A change of faction gives another id to the agent
+    PedNumbering numbering_;
 };
 
 /*!
