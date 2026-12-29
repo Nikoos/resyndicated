@@ -26,8 +26,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
-#include <map>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -43,30 +41,6 @@ using rs_imgui_editor::MissionSession;
 namespace {
 
 namespace fs = std::filesystem;
-
-std::string readFile(const fs::path &path) {
-    std::ifstream file(path, std::ios::binary);
-    return { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
-}
-
-//! Returns the content of each file of a folder
-std::map<std::string, std::string> readFolder(const fs::path &folder) {
-    std::map<std::string, std::string> files;
-    for (const auto &entry : fs::recursive_directory_iterator(folder)) {
-        files[entry.path().string()] = entry.is_regular_file() ? readFile(entry.path()) : "";
-    }
-    return files;
-}
-
-//! Copies the original data, so that a test can change it
-void copyData(const std::string &dataDir, const TempFolder &folder) {
-    for (const auto &entry : fs::directory_iterator(dataDir)) {
-        if (!entry.is_regular_file()) continue;
-        const fs::path copy = folder.path() / entry.path().filename();
-        fs::copy_file(entry.path(), copy);
-        fs::permissions(copy, fs::perms::owner_write, fs::perm_options::add);
-    }
-}
 
 //! Changes the current folder until the end of the test
 class CurrentFolder {

@@ -26,6 +26,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -67,5 +69,30 @@ public:
 private:
     std::filesystem::path previous_;
 };
+
+//! Returns the content of a file
+inline std::string readFile(const std::filesystem::path &path) {
+    std::ifstream file(path, std::ios::binary);
+    return { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+}
+
+//! Returns the content of each file of a folder
+inline std::map<std::string, std::string> readFolder(const std::filesystem::path &folder) {
+    std::map<std::string, std::string> files;
+    for (const auto &entry : std::filesystem::recursive_directory_iterator(folder)) {
+        files[entry.path().string()] = entry.is_regular_file() ? readFile(entry.path()) : "";
+    }
+    return files;
+}
+
+//! Copies the original data, so that a test can change it
+inline void copyData(const std::string &dataDir, const TempFolder &folder) {
+    for (const auto &entry : std::filesystem::directory_iterator(dataDir)) {
+        if (!entry.is_regular_file()) continue;
+        const std::filesystem::path copy = folder.path() / entry.path().filename();
+        std::filesystem::copy_file(entry.path(), copy);
+        std::filesystem::permissions(copy, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+    }
+}
 
 #endif // EDITOR_TEST_FILES_H_

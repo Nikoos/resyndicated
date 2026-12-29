@@ -26,6 +26,7 @@ add_executable(test-editor
     briefingroundtriptest.cpp
     tilerasterizertest.cpp
     mapscenetest.cpp
+    smallmission.h
     testfiles.h
 )
 
