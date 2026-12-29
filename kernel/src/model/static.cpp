@@ -179,6 +179,8 @@ Static *Static::loadInstance(uint8_t * data, uint16_t id, Map *pMap)
             break;
         case 0x1F: // advertisement on wall
             s = new EtcObj(id, pMap, curanim, smt_Advertisement);
+            // Only the picture gives the direction of a billboard: its orientation in the file has any value
+            if (curanim == 573 || curanim == 575) s->setOrientation(kStaticOrientationEW);
             s->deactivateBlocking();
             break;
 
@@ -551,9 +553,9 @@ void LargeDoor::setOrientation(int anOrientation) {
             }
         }
         initNavigationBlocker(pMission_);
-    } else {
-        setStateTo(state_);
     }
+    // Shows the new picture
+    setStateTo(state_);
 }
 
 /*!

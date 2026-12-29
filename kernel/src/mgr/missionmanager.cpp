@@ -1532,6 +1532,7 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
             uint16_t baseAnim = 446;
             switch (v->getType()) {
                 case 0x01: baseAnim = 400; break;
+                case 0x04: baseAnim = 412; break;
                 case 0x05: baseAnim = 416; break;
                 case 0x09: baseAnim = (v->baseSpriteAnim() != 0) ? v->baseSpriteAnim() : 428; break;
                 case 0x0D: baseAnim = 446; break;
@@ -1542,6 +1543,8 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
                 default:   baseAnim = 446; break;
             }
             int dir = (v->direction() >> 5);
+            // The wreck has a picture for each side only
+            if (v->getType() == Vehicle::kVehicleTypeLargeArmoredDamaged) dir >>= 1;
             uint16_t curAnim = static_cast<uint16_t>(baseAnim + dir);
             if (v->getType() == Vehicle::kVehicleTypeTrainBody) {
                 uint16_t variant = (baseAnim >= 440) ? 2 : ((baseAnim >= 434) ? 1 : 0);
@@ -1902,6 +1905,27 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
         bool curNS = (s->orientation() == Static::kStaticOrientationNS);
         if (!sameOrigStatic || (hasOrientationField && origNS != curNS)) {
             st.orientation = curNS ? 0x00 : 0x40;
+        }
+        if (sameOrigStatic) {
+            // The picture must follow the direction, in the original game as well
+            const uint16_t origAnim = rs_utl::READ_LE_UINT16(origS.index_current_anim);
+            uint16_t anim = origAnim;
+            if (st.sub_type == 0x1F && s->baseAnim() != rs_utl::READ_LE_UINT16(origS.index_base_anim)) {
+                anim = s->baseAnim();
+                rs_utl::WRITE_LE_UINT16(st.index_base_anim, anim);
+            } else if (hasOrientationField && origNS != curNS) {
+                if (st.sub_type == 0x26) {
+                    anim = curNS ? 395 : 392;
+                } else {
+                    // The two directions of each state follow each other. The first one of a door is odd.
+                    const uint16_t first = st.sub_type <= 0x0F ? 1077 : 550;
+                    if (origAnim >= first) anim = static_cast<uint16_t>(first + (origAnim - first) / 2 * 2 + (curNS ? 0 : 1));
+                }
+            }
+            if (anim != origAnim) {
+                rs_utl::WRITE_LE_UINT16(st.index_current_anim, anim);
+                rs_utl::WRITE_LE_UINT16(st.index_current_frame, lookupHstaStartFrame(hstaTable, anim));
+            }
         }
         uint16_t banim = s->baseAnim();
         if (banim == 0) banim = s->getDrawAnimation();
