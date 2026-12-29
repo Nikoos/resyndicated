@@ -75,6 +75,13 @@ if (MSVC)
 	set (CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /LTCG")
 endif ()
 
+if(LINUX)
+    # Build position independent executables, which not all distributions do by default
+    include(CheckPIESupported)
+    check_pie_supported()
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 include(cmake/CompilerWarnings.cmake)
 
 add_library(resynd_warnings INTERFACE)
