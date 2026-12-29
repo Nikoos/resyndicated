@@ -385,6 +385,8 @@ bool EditorWindow::updateOtherWindows() {
     bool hasChanged = false;
     if (playtest_.update(error_)) {
         hasChanged = true;
+        // The user may be in another window
+        if (!(SDL_GetWindowFlags(pWindow_.get()) & SDL_WINDOW_INPUT_FOCUS)) SDL_FlashWindow(pWindow_.get(), SDL_FLASH_UNTIL_FOCUSED);
     }
     if (folderDialog_.isOpen()) {
         if (folderDialog_.update(saveForm_.folder, error_)) saveForm_.plan = session_.planSave(saveForm_.target());
