@@ -1049,6 +1049,30 @@ TEST_CASE("A ped is removed from a mission with a train", "[editor][commands][re
     CHECK(m->ped(m->numPeds() - 1) == pPed);
 }
 
+TEST_CASE("The routes follow the right ped after a removal", "[editor][commands][requires-data]") {
+    CommandsFixture f(1);
+    rs_knl::Mission *m = f.m;
+    const size_t last = m->numPeds() - 1;
+    rs_knl::PedInstance *pWalker = m->ped(last);
+    rs_knl::ScriptStep follow;
+    follow.type = LevelData::kScenarioTypeFollowPed;
+    follow.targetEntityId = static_cast<int>(last - 1);
+    pWalker->setScriptSteps({ follow });
+
+    SECTION("Another ped, before the target") {
+        REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, m->ped(last - 2)));
+        REQUIRE(pWalker->scriptSteps().size() == 1);
+        CHECK(pWalker->scriptSteps()[0].targetEntityId == static_cast<int>(last - 2));
+    }
+    SECTION("The target") {
+        REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, m->ped(last - 1)));
+        CHECK(pWalker->scriptSteps().empty());
+    }
+    REQUIRE(f.stack.undo());
+    REQUIRE(pWalker->scriptSteps().size() == 1);
+    CHECK(pWalker->scriptSteps()[0].targetEntityId == static_cast<int>(last - 1));
+}
+
 TEST_CASE("The command stack knows if the mission is saved", "[editor][commands]") {
     struct Nothing : rs_win_editor::IEditorCommand {
         bool execute() override { return true; }

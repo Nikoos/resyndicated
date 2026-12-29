@@ -22,6 +22,9 @@
 
 #include "entity_removal.h"
 
+#include <algorithm>
+
+#include "rs-kernel/mgr/missionmanager.h"
 #include "rs-kernel/model/objectivedesc.h"
 #include "rs-kernel/model/squad.h"
 
@@ -54,6 +57,43 @@ void restoreObjectives(rs_knl::Mission &mission, const std::vector<size_t> &inde
 
 } // namespace
 
+// --- RouteAdjustment ---
+
+void RouteAdjustment::apply(rs_knl::Mission &mission, uint8_t stepType, size_t index) {
+    const int removed = static_cast<int>(index);
+    for (size_t i = 0; i < mission.numPeds(); ++i) {
+        rs_knl::PedInstance *pPed = mission.ped(i);
+        const std::vector<rs_knl::ScriptStep> &oldSteps = pPed->scriptSteps();
+        std::vector<rs_knl::ScriptStep> steps;
+        bool hasChanged = false;
+        for (rs_knl::ScriptStep step : oldSteps) {
+            if (step.type == stepType && step.targetEntityId >= removed) {
+                hasChanged = true;
+                if (step.targetEntityId == removed) continue;
+                --step.targetEntityId;
+            }
+            steps.push_back(step);
+        }
+        if (!hasChanged) continue;
+
+        oldRoutes_.push_back({ pPed, oldSteps });
+        // There is nothing to repeat any more if only the loop is left
+        if (std::all_of(steps.begin(), steps.end(), [](const auto &step) { return step.type == LevelData::kScenarioTypeReset; })) {
+            steps.clear();
+        }
+        pPed->setScriptSteps(steps);
+        rs_knl::MissionManager::buildScriptedActionsForPed(&mission, pPed);
+    }
+}
+
+void RouteAdjustment::revert(rs_knl::Mission &mission) {
+    for (const auto &[pPed, steps] : oldRoutes_) {
+        pPed->setScriptSteps(steps);
+        rs_knl::MissionManager::buildScriptedActionsForPed(&mission, pPed);
+    }
+    oldRoutes_.clear();
+}
+
 // --- PedRemoval ---
 
 bool PedRemoval::remove(rs_knl::Mission &mission, rs_knl::PedInstance *pPed) {
@@ -80,6 +120,7 @@ bool PedRemoval::remove(rs_knl::Mission &mission, rs_knl::PedInstance *pPed) {
     }
     objectives_ = findObjectives(mission, pPed);
     pPed_ = mission.releasePed(pPed);
+    routes_.apply(mission, LevelData::kScenarioTypeFollowPed, index_);
     return pPed_ != nullptr;
 }
 
@@ -103,6 +144,7 @@ bool PedRemoval::restore(rs_knl::Mission &mission) {
     pPed->setPosition(position_);
     pPed->setDirection(direction_);
     restoreObjectives(mission, objectives_, pPed);
+    routes_.revert(mission);
     return true;
 }
 
@@ -187,7 +229,9 @@ bool WeaponRemoval::remove(rs_knl::Mission &mission, rs_knl::WeaponInstance *pWe
     index_ = index;
     objectives_ = findObjectives(mission, pWeapon);
     pWeapon_ = mission.releaseGroundWeapon(pWeapon);
-    return pWeapon_ != nullptr;
+    if (!pWeapon_) return false;
+    routes_.apply(mission, LevelData::kScenarioTypeUseObject, index_);
+    return true;
 }
 
 bool WeaponRemoval::restore(rs_knl::Mission &mission) {
@@ -197,6 +241,7 @@ bool WeaponRemoval::restore(rs_knl::Mission &mission) {
     rs_knl::WeaponInstance *pWeapon = pWeapon_.get();
     mission.insertGroundWeapon(index_, std::move(pWeapon_));
     restoreObjectives(mission, objectives_, pWeapon);
+    routes_.revert(mission);
     return true;
 }
 

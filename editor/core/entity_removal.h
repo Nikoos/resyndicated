@@ -38,6 +38,19 @@
 
 namespace rs_win_editor {
 
+//! The steps of the routes give the target of an action by its index in the mission, which changes
+//! when another object is removed
+class RouteAdjustment {
+public:
+    //! Must be called after the removal. The steps that need the removed object are removed as well.
+    void apply(rs_knl::Mission &mission, uint8_t stepType, size_t index);
+    //! Must be called once the object is back
+    void revert(rs_knl::Mission &mission);
+
+private:
+    std::vector<std::pair<rs_knl::PedInstance *, std::vector<rs_knl::ScriptStep>>> oldRoutes_;
+};
+
 /*!
  * These classes take an object out of a mission and put it back, with its place
  * in the list and its links to the other objects.
@@ -66,6 +79,7 @@ private:
     //! Slot in the squad, or -1
     int squadSlot_{-1};
     std::vector<size_t> objectives_;
+    RouteAdjustment routes_;
 };
 
 //! See PedRemoval
@@ -109,6 +123,7 @@ private:
     std::unique_ptr<rs_knl::WeaponInstance> pWeapon_;
     size_t index_{0};
     std::vector<size_t> objectives_;
+    RouteAdjustment routes_;
 };
 
 } // namespace rs_win_editor
