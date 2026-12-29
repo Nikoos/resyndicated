@@ -615,12 +615,14 @@ std::vector<rs_knl::ShootableMapObject*> MapScene::hitTestAllEntitiesAtScreen(in
         int priority; // 0 for squad, 1 for peds, 2 for vehicles, 3 for statics
     };
     std::vector<HitCandidate> candidates;
+    // The slice view does not draw what is above the active layer
+    auto isAboveSlice = [this](rs_knl::MapObject *obj) { return isolateActiveZ_ && obj->tileZ() > activeZ_; };
     const int maxDistSq = 48 * 48; // 48-pixel screen radius
 
     // 1. Check peds (skip in-vehicle drivers so only the vehicle is selectable)
     for (size_t i = 0; i < pMission_->numPeds(); ++i) {
         rs_knl::PedInstance *p = pMission_->ped(i);
-        if (!p || !isPedVisible(p)) continue;
+        if (!p || !isPedVisible(p) || isAboveSlice(p)) continue;
         if (findAssignedVehicleForPed(p) != nullptr) continue;
         Point2D pt = entityPointToScreen(p->position());
         int dx = pt.x - sx;
@@ -646,7 +648,7 @@ std::vector<rs_knl::ShootableMapObject*> MapScene::hitTestAllEntitiesAtScreen(in
     if (filterVehicles_) {
         for (size_t i = 0; i < pMission_->numVehicles(); ++i) {
             rs_knl::Vehicle *v = pMission_->vehicle(i);
-            if (!v) continue;
+            if (!v || isAboveSlice(v)) continue;
             Point2D pt = entityPointToScreen(v->position());
             int dx = pt.x - sx;
             int dy = pt.y - sy;
@@ -672,7 +674,7 @@ std::vector<rs_knl::ShootableMapObject*> MapScene::hitTestAllEntitiesAtScreen(in
     if (filterBuildings_) {
         for (size_t i = 0; i < pMission_->numStatics(); ++i) {
             rs_knl::Static *s = pMission_->statics(i);
-            if (!s) continue;
+            if (!s || isAboveSlice(s)) continue;
             Point2D pt = entityPointToScreen(s->position());
             int dx = pt.x - sx;
             int dy = pt.y - sy;
@@ -687,7 +689,7 @@ std::vector<rs_knl::ShootableMapObject*> MapScene::hitTestAllEntitiesAtScreen(in
     if (filterWeapons_) {
         for (size_t i = 0; i < pMission_->numWeaponsOnGround(); ++i) {
             rs_knl::WeaponInstance *w = pMission_->weaponOnGround(i);
-            if (!w) continue;
+            if (!w || isAboveSlice(w)) continue;
             Point2D pt = entityPointToScreen(w->position());
             int dx = pt.x - sx;
             int dy = pt.y - sy;
@@ -727,7 +729,7 @@ std::vector<rs_knl::ShootableMapObject*> MapScene::hitTestAllEntitiesAtScreen(in
         if (filterVehicles_) {
             for (size_t i = 0; i < pMission_->numVehicles(); ++i) {
                 rs_knl::Vehicle *v = pMission_->vehicle(i);
-                if (v && v->tileX() == tp.tx && v->tileY() == tp.ty) {
+                if (v && !isAboveSlice(v) && v->tileX() == tp.tx && v->tileY() == tp.ty) {
                     results.push_back(v);
                     break;
                 }
@@ -736,7 +738,7 @@ std::vector<rs_knl::ShootableMapObject*> MapScene::hitTestAllEntitiesAtScreen(in
         if (results.empty()) {
             for (size_t i = 0; i < pMission_->numPeds(); ++i) {
                 rs_knl::PedInstance *p = pMission_->ped(i);
-                if (p && isPedVisible(p) && p->tileX() == tp.tx && p->tileY() == tp.ty && findAssignedVehicleForPed(p) == nullptr) {
+                if (p && isPedVisible(p) && !isAboveSlice(p) && p->tileX() == tp.tx && p->tileY() == tp.ty && findAssignedVehicleForPed(p) == nullptr) {
                     results.push_back(p);
                     break;
                 }
@@ -745,7 +747,7 @@ std::vector<rs_knl::ShootableMapObject*> MapScene::hitTestAllEntitiesAtScreen(in
         if (results.empty() && filterBuildings_) {
             for (size_t i = 0; i < pMission_->numStatics(); ++i) {
                 rs_knl::Static *s = pMission_->statics(i);
-                if (s && s->tileX() == tp.tx && s->tileY() == tp.ty) {
+                if (s && !isAboveSlice(s) && s->tileX() == tp.tx && s->tileY() == tp.ty) {
                     results.push_back(s);
                     break;
                 }
@@ -754,7 +756,7 @@ std::vector<rs_knl::ShootableMapObject*> MapScene::hitTestAllEntitiesAtScreen(in
         if (results.empty() && filterWeapons_) {
             for (size_t i = 0; i < pMission_->numWeaponsOnGround(); ++i) {
                 rs_knl::WeaponInstance *w = pMission_->weaponOnGround(i);
-                if (w && w->tileX() == tp.tx && w->tileY() == tp.ty) {
+                if (w && !isAboveSlice(w) && w->tileX() == tp.tx && w->tileY() == tp.ty) {
                     results.push_back(w);
                     break;
                 }
