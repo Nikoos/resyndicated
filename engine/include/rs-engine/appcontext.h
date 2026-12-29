@@ -97,8 +97,10 @@ public:
     std::string getMessage(const std::string & id);
     void getMessage(const std::string & id, std::string & msg);
 
-private:
+    //! Loads the messages: 1 is French, 2 Italian, 3 German, 4 English, and any other value the one of the system
     void readLanguage(const int languageId);
+
+private:
     void readOrCreateResyndConf(const std::string& confFolder);
 
 private:

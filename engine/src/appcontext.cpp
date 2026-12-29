@@ -203,10 +203,11 @@ void AppContext::readLanguage(const int languageId) {
             break;
     }
 
+    delete language_;
+    language_ = NULL;
     try {
         language_ = new ConfigFile(rs_utl::File::getResyndDataFullPath(filename));
     } catch (...) {
-        language_ = NULL;
         throw InitializationFailedException(std::format("Unable to load language file : {}", filename));
     }
 }
