@@ -23,10 +23,13 @@
 #ifndef EDITOR_IMGUI_MISSION_SESSION_H_
 #define EDITOR_IMGUI_MISSION_SESSION_H_
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "editor_commands.h"
+#include "mission_validator.h"
 #include "rs-engine/appcontext.h"
 #include "rs-engine/gfx/animationmanager.h"
 #include "rs-engine/gfx/tilemanager.h"
@@ -38,6 +41,26 @@
 #include "rs-kernel/model/mission.h"
 
 namespace rs_imgui_editor {
+
+//! Where a mission is saved
+struct SaveTarget {
+    std::filesystem::path folder;
+    int missionId = 0;
+    int mapId = 0;
+};
+
+//! What would happen to the files if a mission was saved
+struct SavePlan {
+    struct File {
+        std::filesystem::path path;
+        bool exists = false;
+    };
+    //! The reason why the mission can not be saved, or empty
+    std::string problem;
+    std::vector<File> files;
+    //! The other missions of the folder which use the map that would be replaced
+    std::vector<int> missionsWithSameMap;
+};
 
 /*!
  * Holds the original game data and the open mission. It has no user interface.
@@ -69,8 +92,36 @@ public:
     rs_knl::Mission *mission() const { return pMission_; }
     int missionId() const { return missionId_; }
 
+    //! The history of the changes of the open mission
+    rs_win_editor::EditorCommandStack &commands() { return commands_; }
+    //! Returns true if there are changes that are not saved
+    bool isModified() const { return pMission_ && commands_.isModified(); }
+
+    //! Looks for mistakes in the open mission
+    rs_win_editor::ValidationReport validate();
+
+    //! The place of the files of the open mission
+    SaveTarget currentTarget() const;
+    //! Does not write anything
+    SavePlan planSave(const SaveTarget &target) const;
+    //! Writes the files of the plan. The old files are only replaced once all the new ones are complete.
+    //! The briefings are copied as they are when the mission is saved in another place.
+    bool save(const SaveTarget &target, std::string &error);
+
 private:
+    //! A file to write. The content comes from the mission or from another file.
+    struct Output {
+        enum class Content { Level, Map, Copy } content;
+        std::filesystem::path target;
+        std::filesystem::path source;
+    };
+
     void createManagers();
+    //! Returns an error message, or an empty string
+    std::string checkTarget(const SaveTarget &target) const;
+    std::vector<Output> listOutputs(const SaveTarget &target) const;
+    void setMapId(int mapId);
+    std::vector<uint8_t> mapTiles() const;
 
     // The managers use the ones declared before them, and must be destroyed in the reverse order
     std::unique_ptr<rs_eng::System> pSystem_;
@@ -84,6 +135,12 @@ private:
 
     rs_knl::Mission *pMission_ = nullptr;
     int missionId_ = 0;
+    //! Folder of the files of the open mission
+    std::filesystem::path folder_;
+    //! The tiles of the map as they are on the disk
+    std::vector<uint8_t> savedTiles_;
+    //! Holds objects of the mission, so it must be cleared before the mission is destroyed
+    rs_win_editor::EditorCommandStack commands_;
 };
 
 } // namespace rs_imgui_editor

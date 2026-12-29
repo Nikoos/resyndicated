@@ -1,0 +1,305 @@
+/*
+ *  ReSyndicated - a modernized game engine and full map/mission editor for the
+ *  classic Bullfrog game, Syndicate. ReSyndicated is forked off the open source
+ *  project, FreeSynd.
+ *
+ *   Copyright (C) 2026  mork009 <mork009resynd@gmail.com>
+ *
+ *   This program is free software: you can redistribute it and/or
+ *  modify it under the terms of the GNU General Public License as 
+ *  published by the Free Software Foundation, either version 3 of the
+ *  License, or (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of 
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *  See the GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *  along with this program. If not, see <https://www.gnu.org/licenses/>. 
+ * 
+ */
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "editor_commands.h"
+#include "file_transaction.h"
+#include "mission_session.h"
+#include "testcase.h"
+#include "testfiles.h"
+#include "rs-kernel/model/map.h"
+#include "rs-kernel/model/ped.h"
+
+using rs_imgui_editor::MissionSession;
+using rs_imgui_editor::SavePlan;
+using rs_imgui_editor::SaveTarget;
+using rs_knl::TilePoint;
+
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr uint8_t kNewTile = 9;
+constexpr int kOtherId = 77;
+
+using Files = std::map<std::string, std::string>;
+
+//! Returns the names, in lower case, of the files that are new, changed or removed
+std::set<std::string> changedFiles(const Files &before, const Files &after) {
+    std::set<std::string> names;
+    auto add = [&names](const std::string &path) {
+        std::string name = fs::path(path).filename().string();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        names.insert(name);
+    };
+    for (const auto &[path, content] : after) {
+        const auto it = before.find(path);
+        if (it == before.end() || it->second != content) add(path);
+    }
+    for (const auto &[path, content] : before) {
+        if (!after.contains(path)) add(path);
+    }
+    return names;
+}
+
+void paintTile(MissionSession &session) {
+    rs_knl::Map *pMap = session.mission()->map();
+    session.commands().pushAndExecute(std::make_unique<rs_win_editor::PaintTileCommand>(
+        pMap, 10, 11, 3, static_cast<uint8_t>(pMap->getTileIdAt(10, 11, 3)), kNewTile));
+}
+
+TilePoint movePed(MissionSession &session) {
+    rs_knl::PedInstance *pPed = session.mission()->ped(0);
+    const TilePoint position = pPed->position();
+    TilePoint destination = position;
+    destination.tx += 1;
+    session.commands().pushAndExecute(
+        std::make_unique<rs_win_editor::MoveEntityCommand>(pPed, position, destination, session.mission()));
+    return destination;
+}
+
+} // namespace
+
+TEST_CASE("A file transaction replaces all the files or none", "[editor][save]") {
+    TempFolder folder("resynd_file_transaction_test");
+    const fs::path first = folder.path() / "first";
+    const fs::path second = folder.path() / "second";
+    folder.write("first", { 'o', 'l', 'd' });
+
+    SECTION("Committed") {
+        fs::permissions(first, fs::perms::owner_read | fs::perms::owner_write);
+        {
+            rs_win_editor::FileTransaction files;
+            std::ofstream(files.add(first)) << "new 1";
+            std::ofstream(files.add(second)) << "new 2";
+            CHECK(readFile(first) == "old");
+            files.commit();
+        }
+        CHECK(readFile(first) == "new 1");
+        CHECK(readFile(second) == "new 2");
+        CHECK(fs::status(first).permissions() == (fs::perms::owner_read | fs::perms::owner_write));
+        CHECK(readFolder(folder.path()).size() == 2);
+    }
+    SECTION("Given up") {
+        {
+            rs_win_editor::FileTransaction files;
+            std::ofstream(files.add(first)) << "new 1";
+            std::ofstream(files.add(second)) << "new 2";
+        }
+        CHECK(readFile(first) == "old");
+        CHECK(readFolder(folder.path()).size() == 1);
+    }
+    SECTION("What can not be replaced is refused") {
+        rs_win_editor::FileTransaction files;
+        SECTION("A folder") { fs::create_directory(second); }
+        SECTION("A read-only file") {
+            folder.write("second", { 'x' });
+            fs::permissions(second, fs::perms::owner_read);
+            CHECK(rs_win_editor::FileTransaction::isReadOnly(second));
+        }
+        SECTION("A target that is already in the transaction") {
+            files.add(second);
+        }
+        CHECK_THROWS_AS(files.add(second), fs::filesystem_error);
+    }
+#ifndef _WIN32
+    SECTION("A link keeps pointing to its file") {
+        fs::create_symlink(first, second);
+        rs_win_editor::FileTransaction files;
+        std::ofstream(files.add(second)) << "new";
+        files.commit();
+        CHECK(fs::is_symlink(second));
+        CHECK(readFile(first) == "new");
+    }
+    SECTION("Two links to the same file, and a broken link, are refused") {
+        fs::create_symlink(first, second);
+        rs_win_editor::FileTransaction files;
+        files.add(first);
+        CHECK_THROWS_AS(files.add(second), fs::filesystem_error);
+        fs::create_symlink(folder.path() / "missing", folder.path() / "broken");
+        CHECK_THROWS_AS(files.add(folder.path() / "broken"), fs::filesystem_error);
+    }
+#endif
+    SECTION("A failure in the middle") {
+        const fs::path created = folder.path() / "created";
+        {
+            rs_win_editor::FileTransaction files;
+            std::ofstream(files.add(first)) << "new 1";
+            std::ofstream(files.add(created)) << "new 2";
+            std::ofstream(files.add(second)) << "new 3";
+            // Someone else creates a folder in the meantime
+            fs::create_directories(second / "sub");
+            CHECK_THROWS_AS(files.commit(), fs::filesystem_error);
+        }
+        CHECK(readFile(first) == "old");
+        CHECK_FALSE(fs::exists(created));
+        // The first file, the folder and its content
+        CHECK(readFolder(folder.path()).size() == 3);
+    }
+}
+
+TEST_CASE("Nothing can be saved without a mission", "[editor][save]") {
+    MissionSession session;
+    std::string error;
+    CHECK_FALSE(session.isModified());
+    CHECK_FALSE(session.validate().hasIssues());
+    CHECK_FALSE(session.planSave(session.currentTarget()).problem.empty());
+    CHECK_FALSE(session.save(session.currentTarget(), error));
+    CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("A mission is saved", "[editor][save][requires-data]") {
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the save check");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_mission_save_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    REQUIRE(session.openMission(1, error));
+    CHECK_FALSE(session.isModified());
+    const Files before = readFolder(folder.path());
+    const SaveTarget current = session.currentTarget();
+
+    SECTION("The changes are there when it is opened again") {
+        paintTile(session);
+        const TilePoint position = movePed(session);
+        CHECK(session.isModified());
+        CHECK(session.planSave(current).files.size() == 2);
+        CHECK(changedFiles(before, readFolder(folder.path())).empty());
+
+        REQUIRE(session.save(current, error));
+        CHECK_FALSE(session.isModified());
+        CHECK(changedFiles(before, readFolder(folder.path())) == std::set<std::string>{ "game01.dat", "map01.dat" });
+
+        REQUIRE(session.openMission(1, error));
+        CHECK(session.mission()->map()->getTileIdAt(10, 11, 3) == kNewTile);
+        const TilePoint reopened = session.mission()->ped(0)->position();
+        CHECK(reopened.tx == position.tx);
+        CHECK(reopened.ty == position.ty);
+        CHECK(reopened.tz == position.tz);
+    }
+
+    SECTION("The map is not written if it did not change") {
+        movePed(session);
+        REQUIRE(session.save(current, error));
+        CHECK(changedFiles(before, readFolder(folder.path())) == std::set<std::string>{ "game01.dat" });
+    }
+
+    SECTION("An undo after the save is a change again") {
+        movePed(session);
+        REQUIRE(session.save(current, error));
+        session.commands().undo();
+        CHECK(session.isModified());
+        session.commands().redo();
+        CHECK_FALSE(session.isModified());
+    }
+
+    SECTION("Under another number, with its map and its briefings") {
+        paintTile(session);
+        const SaveTarget target{ current.folder, kOtherId, kOtherId };
+        const SavePlan plan = session.planSave(target);
+        CHECK(plan.problem.empty());
+        for (const SavePlan::File &file : plan.files) CHECK_FALSE(file.exists);
+        REQUIRE(session.save(target, error));
+        CHECK(session.missionId() == kOtherId);
+
+        const Files after = readFolder(folder.path());
+        CHECK(changedFiles(before, after).size() == plan.files.size());
+        for (const auto &[path, content] : before) CHECK((after.at(path) == content));
+        CHECK(readFile(rs_utl::File::resolveIgnoreCase(folder.path(), "miss77.dat")) ==
+              readFile(rs_utl::File::resolveIgnoreCase(folder.path(), "miss01.dat")));
+
+        REQUIRE(session.openMission(kOtherId, error));
+        CHECK(session.mission()->map()->id() == kOtherId);
+        CHECK(session.mission()->map()->getTileIdAt(10, 11, 3) == kNewTile);
+        REQUIRE(session.openMission(1, error));
+        CHECK(session.mission()->map()->id() == 1);
+        CHECK(session.mission()->map()->getTileIdAt(10, 11, 3) != kNewTile);
+    }
+
+    SECTION("The missions that share a changed map are listed") {
+        REQUIRE(session.save({ current.folder, kOtherId, current.mapId }, error));
+        CHECK(session.planSave(session.currentTarget()).missionsWithSameMap.empty());
+        paintTile(session);
+        CHECK(session.planSave(session.currentTarget()).missionsWithSameMap == std::vector<int>{ 1 });
+    }
+
+    SECTION("A wrong target does not write anything") {
+        movePed(session);
+        for (const SaveTarget &target : { SaveTarget{ current.folder, 0, 1 }, SaveTarget{ current.folder, 100, 1 },
+                                          SaveTarget{ current.folder, 1, 0 }, SaveTarget{ current.folder, 1, 100 },
+                                          SaveTarget{ current.folder / "missing", 1, 1 } }) {
+            CHECK_FALSE(session.planSave(target).problem.empty());
+            CHECK_FALSE(session.save(target, error));
+            CHECK_FALSE(error.empty());
+        }
+        CHECK(session.isModified());
+        CHECK(changedFiles(before, readFolder(folder.path())).empty());
+    }
+
+    SECTION("A read-only file is protected") {
+        movePed(session);
+        const fs::path gameFile = rs_utl::File::resolveIgnoreCase(folder.path(), "game01.dat");
+        fs::permissions(gameFile, fs::perms::owner_read);
+        CHECK_FALSE(session.planSave(current).problem.empty());
+        CHECK_FALSE(session.save(current, error));
+        CHECK(changedFiles(before, readFolder(folder.path())).empty());
+        CHECK(session.isModified());
+    }
+
+    SECTION("The files that are not levels are ignored") {
+        paintTile(session);
+        // The header of a compressed file which would need 4 GB
+        folder.write("game60.dat", { 'R', 'N', 'C', 1, 0xFF, 0xFF, 0xFF, 0xF0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0 });
+        CHECK(session.planSave(current).problem.empty());
+    }
+
+    SECTION("A failure leaves the files and the mission as they were") {
+        paintTile(session);
+        // The map comes after the level, which is already written when the failure happens
+        fs::create_directory(folder.path() / "map77.dat");
+        const Files withFolder = readFolder(folder.path());
+        CHECK_FALSE(session.save({ current.folder, 1, kOtherId }, error));
+        CHECK_FALSE(error.empty());
+        CHECK(changedFiles(withFolder, readFolder(folder.path())).empty());
+        CHECK(session.isModified());
+        CHECK(session.currentTarget().mapId == current.mapId);
+        CHECK(session.save(current, error));
+    }
+}
