@@ -251,6 +251,44 @@ TEST_CASE("A playtest gives a copy of the mission to the game", "[editor][playte
         CHECK(kill(std::stoi(readFile(pidFile)), 0) == -1);
         CHECK(fs::is_empty(temporaryFiles));
     }
+    SECTION("A game that is killed is reported") {
+        Playtest playtest(writeGame(folder.path(), "kill -KILL $$"));
+        REQUIRE(playtest.start(session, error));
+        REQUIRE(waitFor([&]() { playtest.update(error); return !playtest.isRunning(); }));
+        CHECK_FALSE(error.empty());
+        CHECK(fs::is_empty(temporaryFiles));
+    }
+    SECTION("The editor does not wait for the game") {
+        Playtest playtest(writeGame(folder.path(), "exec sleep 60"));
+        REQUIRE(playtest.start(session, error));
+        const auto start = std::chrono::steady_clock::now();
+        CHECK_FALSE(playtest.update(error));
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(30));
+        CHECK(playtest.isRunning());
+        CHECK(error.empty());
+    }
+    SECTION("Another test can start when the first one ends") {
+        Playtest playtest(writeGame(folder.path(), "exit 0"));
+        for (int i = 0; i < 2; ++i) {
+            REQUIRE(playtest.start(session, error));
+            CHECK_FALSE(fs::is_empty(temporaryFiles));
+            // The end is only told once
+            REQUIRE(waitFor([&]() { return playtest.update(error); }));
+            CHECK_FALSE(playtest.isRunning());
+            CHECK_FALSE(playtest.update(error));
+            CHECK(error.empty());
+            CHECK(fs::is_empty(temporaryFiles));
+        }
+    }
+    SECTION("A missing folder for temporary files is reported") {
+        Playtest playtest(writeGame(folder.path(), "exit 0"));
+        fs::remove(temporaryFiles);
+        CHECK_FALSE(playtest.start(session, error));
+        CHECK_FALSE(error.empty());
+        CHECK_FALSE(playtest.isRunning());
+        fs::create_directory(temporaryFiles);
+        CHECK(playtest.start(session, error));
+    }
     SECTION("A program that can not start is reported") {
         Playtest playtest(folder.path() / "missing");
         // Depending on the system, the problem is only known once the process ends
@@ -260,4 +298,37 @@ TEST_CASE("A playtest gives a copy of the mission to the game", "[editor][playte
         CHECK_FALSE(error.empty());
         CHECK(fs::is_empty(temporaryFiles));
     }
+}
+
+TEST_CASE("A playtest accepts unusual folder names", "[editor][playtest][requires-data]") {
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the folder names");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_playtest_test");
+    const fs::path unusual = folder.path() / "- it's \"my\" $HOME folder";
+    Environment environment(unusual);
+    const fs::path data = unusual / "--data";
+    fs::create_directory_symlink(fs::absolute(dataDir), data);
+
+    MissionSession session;
+    std::string error;
+    // The game can have another current folder, so it needs the whole path
+    REQUIRE(session.loadData(fs::proximate(data).string(), error));
+    REQUIRE(session.openMission(1, error));
+    Playtest playtest(writeGame(unusual, "printf '%s\\n' \"$@\" > \"$HOME/arguments\""));
+    REQUIRE(playtest.start(session, error));
+    REQUIRE(waitFor([&]() { playtest.update(error); return !playtest.isRunning(); }));
+    CHECK(error.empty());
+    CHECK(fs::is_empty(unusual / "tmp"));
+
+    const std::vector<std::string> arguments = readLines(unusual / "home" / "arguments");
+    CHECK(arguments.size() == 10);
+    const fs::path usedData = optionOf(arguments, "--data");
+    CHECK(usedData.is_absolute());
+    CHECK(fs::equivalent(usedData, data));
+    CHECK(fs::path(optionOf(arguments, "--mission-dir")).parent_path() == unusual / "tmp");
 }
