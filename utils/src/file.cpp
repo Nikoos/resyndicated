@@ -77,6 +77,11 @@ namespace rs_utl {
         std::vector<char> path(size);
         if (_NSGetExecutablePath(path.data(), &size) == 0)
             return fs::canonical(path.data()).parent_path();
+#elif defined(__linux__)
+        // The kernel exposes the running binary as a symbolic link
+        std::error_code ec;
+        const fs::path path = fs::read_symlink("/proc/self/exe", ec);
+        if (!ec) return path.parent_path();
 #endif
         return fs::current_path();
     }
