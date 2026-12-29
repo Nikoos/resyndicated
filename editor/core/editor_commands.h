@@ -23,6 +23,7 @@
 #ifndef EDITOR_COMMANDS_H
 #define EDITOR_COMMANDS_H
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -484,7 +485,13 @@ public:
     bool canRedo() const { return !redoStack_.empty(); }
     size_t undoCount() const { return undoStack_.size(); }
 
+    //! Forgets the whole history. The current state becomes the saved one.
     void clear();
+
+    //! Declares that the current state is the one on the disk
+    void markSaved() { savedState_ = currentState(); }
+    //! Returns true if the current state is not the saved one, even after undos
+    bool isModified() const { return currentState() != savedState_; }
 
     std::string getUndoDescription() const;
     std::string getRedoDescription() const;
@@ -492,9 +499,21 @@ public:
     std::string lastRedoDescription() const { return getRedoDescription(); }
 
 private:
+    //! Each executed command leads to a new state, identified by a number which is never reused
+    struct Entry {
+        std::unique_ptr<IEditorCommand> pCommand;
+        uint64_t state;
+    };
+
+    uint64_t currentState() const { return undoStack_.empty() ? oldestState_ : undoStack_.back().state; }
+
     size_t maxHistory_;
-    std::vector<std::unique_ptr<IEditorCommand>> undoStack_;
-    std::vector<std::unique_ptr<IEditorCommand>> redoStack_;
+    std::vector<Entry> undoStack_;
+    std::vector<Entry> redoStack_;
+    uint64_t lastState_{0};
+    //! State before the first command of the history
+    uint64_t oldestState_{0};
+    uint64_t savedState_{0};
 };
 
 } // namespace rs_win_editor

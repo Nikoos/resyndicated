@@ -1023,3 +1023,54 @@ TEST_CASE("Undoing a removal gives the same object back", "[editor][commands][re
         CHECK_FALSE(f.stack.canUndo());
     }
 }
+
+TEST_CASE("The command stack knows if the mission is saved", "[editor][commands]") {
+    struct Nothing : rs_win_editor::IEditorCommand {
+        bool execute() override { return true; }
+        bool undo() override { return true; }
+        std::string description() const override { return "Nothing"; }
+    };
+    rs_win_editor::EditorCommandStack stack(3);
+    auto push = [&stack]() { stack.pushAndExecute(std::make_unique<Nothing>()); };
+    CHECK_FALSE(stack.isModified());
+
+    push();
+    CHECK(stack.isModified());
+    stack.undo();
+    CHECK_FALSE(stack.isModified());
+    stack.redo();
+    stack.markSaved();
+    CHECK_FALSE(stack.isModified());
+
+    SECTION("Another command after an undo") {
+        stack.undo();
+        push();
+        CHECK(stack.undoCount() == 1);
+        CHECK(stack.isModified());
+    }
+
+    SECTION("Full history") {
+        push();
+        push();
+        stack.markSaved();
+        push();
+        CHECK(stack.undoCount() == 3);
+        CHECK(stack.isModified());
+        stack.undo();
+        CHECK_FALSE(stack.isModified());
+    }
+
+    SECTION("The saved state left the history") {
+        for (int i = 0; i < 5; ++i) push();
+        while (stack.undo()) {}
+        CHECK(stack.isModified());
+    }
+
+    SECTION("Clear") {
+        push();
+        stack.clear();
+        CHECK_FALSE(stack.isModified());
+        push();
+        CHECK(stack.isModified());
+    }
+}

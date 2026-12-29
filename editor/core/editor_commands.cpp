@@ -1019,8 +1019,9 @@ bool EditorCommandStack::pushAndExecute(std::unique_ptr<IEditorCommand> cmd) {
     if (!cmd) return false;
     if (cmd->execute()) {
         redoStack_.clear();
-        undoStack_.push_back(std::move(cmd));
+        undoStack_.push_back({std::move(cmd), ++lastState_});
         if (undoStack_.size() > maxHistory_) {
+            oldestState_ = undoStack_.front().state;
             undoStack_.erase(undoStack_.begin());
         }
         return true;
@@ -1030,10 +1031,10 @@ bool EditorCommandStack::pushAndExecute(std::unique_ptr<IEditorCommand> cmd) {
 
 bool EditorCommandStack::undo() {
     if (undoStack_.empty()) return false;
-    auto cmd = std::move(undoStack_.back());
+    Entry entry = std::move(undoStack_.back());
     undoStack_.pop_back();
-    if (cmd->undo()) {
-        redoStack_.push_back(std::move(cmd));
+    if (entry.pCommand->undo()) {
+        redoStack_.push_back(std::move(entry));
         return true;
     }
     return false;
@@ -1041,10 +1042,10 @@ bool EditorCommandStack::undo() {
 
 bool EditorCommandStack::redo() {
     if (redoStack_.empty()) return false;
-    auto cmd = std::move(redoStack_.back());
+    Entry entry = std::move(redoStack_.back());
     redoStack_.pop_back();
-    if (cmd->execute()) {
-        undoStack_.push_back(std::move(cmd));
+    if (entry.pCommand->execute()) {
+        undoStack_.push_back(std::move(entry));
         return true;
     }
     return false;
@@ -1053,16 +1054,18 @@ bool EditorCommandStack::redo() {
 void EditorCommandStack::clear() {
     undoStack_.clear();
     redoStack_.clear();
+    oldestState_ = ++lastState_;
+    markSaved();
 }
 
 std::string EditorCommandStack::getUndoDescription() const {
     if (undoStack_.empty()) return "";
-    return undoStack_.back()->description();
+    return undoStack_.back().pCommand->description();
 }
 
 std::string EditorCommandStack::getRedoDescription() const {
     if (redoStack_.empty()) return "";
-    return redoStack_.back()->description();
+    return redoStack_.back().pCommand->description();
 }
 
 } // namespace rs_win_editor
