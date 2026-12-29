@@ -24,19 +24,9 @@
 #define EDITOR_NEW_MISSION_DIALOG_H_
 
 #include <windows.h>
-#include <string>
+#include "mission_dialog_data.h"
 
 namespace rs_win_editor {
-
-struct NewMissionDialogData {
-    int missionId = 99;
-    bool isBlankMap = true;
-    int baseMapId = 1;
-    int spawnTx = 64;
-    int spawnTy = 48;
-    int spawnTz = 2;
-    std::string briefingTitle = "OPERATION NEW DAWN";
-};
 
 class NewMissionDialog {
 public:

@@ -26,6 +26,7 @@
 #include "resource.h"
 #include "dialog_theme.h"
 #include "ai_tactics_dialog.h"
+#include "ai_tactics.h"
 #include "sprite_rasterizer.h"
 #include "core/editor_commands.h"
 #include "core/editor_config.h"
@@ -6180,7 +6181,7 @@ LRESULT WinArtPanel::handleMessage(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lP
                     }
                     EditorCommandStack *pCmd = (pViewport_ ? pViewport_->commandStack() : nullptr);
                     HWND hRoot = GetAncestor(hWnd_, GA_ROOT);
-                    int dialogFaction = AiTacticsDialog::resolveInitialFactionForAgent(pMission_, targetFac);
+                    int dialogFaction = resolveInitialFactionForAgent(pMission_, targetFac);
                     AiTacticsDialog::show(hRoot ? hRoot : hWnd_, pViewport_, pMission_, pCmd, dialogFaction);
                     if (pViewport_) pViewport_->notifyCommandExecuted();
                 }
@@ -6222,7 +6223,7 @@ LRESULT WinArtPanel::handleMessage(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lP
                     int sel = ListBox_GetCurSel(hListObjectives_);
                     if (sel >= 0 && sel < static_cast<int>(pMission_->numObjectives())) {
                         rs_knl::ObjectiveDesc *cur = pMission_->objective(sel);
-                        ObjectiveDialogData oldData = ObjectiveDialog::extractDataFromObjective(pMission_, cur);
+                        ObjectiveDialogData oldData = extractDataFromObjective(pMission_, cur);
                         ObjectiveDialogData newData = oldData;
                         if (ObjectiveDialog::show(hWnd_, pViewport_, pMission_, newData, true, sel)) {
                             if (pViewport_ && pViewport_->commandStack()) {
@@ -6247,7 +6248,7 @@ LRESULT WinArtPanel::handleMessage(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lP
                     int sel = ListBox_GetCurSel(hListObjectives_);
                     if (sel >= 0 && sel < static_cast<int>(pMission_->numObjectives())) {
                         rs_knl::ObjectiveDesc *cur = pMission_->objective(sel);
-                        ObjectiveDialogData oldData = ObjectiveDialog::extractDataFromObjective(pMission_, cur);
+                        ObjectiveDialogData oldData = extractDataFromObjective(pMission_, cur);
                         if (pViewport_ && pViewport_->commandStack()) {
                             pViewport_->commandStack()->executeCommand(
                                 std::make_unique<DeleteObjectiveCommand>(pMission_, sel, oldData));
@@ -6274,7 +6275,7 @@ LRESULT WinArtPanel::handleMessage(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lP
                         std::vector<ObjectiveDialogData> oldDataList;
                         oldDataList.reserve(pMission_->numObjectives());
                         for (size_t i = 0; i < pMission_->numObjectives(); ++i) {
-                            oldDataList.push_back(ObjectiveDialog::extractDataFromObjective(pMission_, pMission_->objective(i)));
+                            oldDataList.push_back(extractDataFromObjective(pMission_, pMission_->objective(i)));
                         }
                         if (pViewport_ && pViewport_->commandStack()) {
                             pViewport_->commandStack()->executeCommand(

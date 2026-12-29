@@ -27,41 +27,16 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <string>
 #include "rs-kernel/model/mission.h"
-#include "rs-kernel/model/objectivedesc.h"
+#include "objective_factory.h"
 
 namespace rs_win_editor {
-
-struct ObjectiveDialogData {
-    // 0x01: Persuade
-    // 0x02: Assassinate
-    // 0x03: Protect
-    // 0x0B: Combat Sweep
-    // 0x0E: Destroy Vehicle
-    // 0x0F: Use Vehicle
-    // 0x10: Evacuate
-    uint16_t type = 0x01;
-
-    // Target Ped ID or Vehicle index
-    uint16_t targetPedId = 0;
-    uint16_t targetVehicleIdx = 0;
-
-    // Evacuate coordinates (world coordinates, x, y, z)
-    int evacX = 0;
-    int evacY = 0;
-    int evacZ = 0;
-
-    std::string msg;
-};
 
 class WinMapViewport;
 
 class ObjectiveDialog {
 public:
     static bool show(HWND hParent, WinMapViewport *pViewport, rs_knl::Mission *pMission, ObjectiveDialogData &data, bool isEdit = false, int editingIndex = -1);
-    static rs_knl::ObjectiveDesc* createObjectiveFromData(rs_knl::Mission *pMission, const ObjectiveDialogData &data);
-    static ObjectiveDialogData extractDataFromObjective(rs_knl::Mission *pMission, rs_knl::ObjectiveDesc *pObj);
 };
 
 } // namespace rs_win_editor

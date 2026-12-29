@@ -25,6 +25,8 @@
 
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace rs_win_editor {
 

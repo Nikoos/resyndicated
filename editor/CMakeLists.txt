@@ -20,15 +20,19 @@
 #
 
 add_library(rs_editor_core STATIC
+    core/ai_tactics.h
     core/briefing_io.cpp
     core/briefing_io.h
     core/editor_commands.cpp
     core/editor_commands.h
     core/editor_config.cpp
     core/editor_config.h
+    core/mission_dialog_data.h
     core/mission_validator.cpp
     core/mission_validator.h
     core/objective_factory.cpp
+    core/objective_factory.h
+    core/playtest_loadout.h
 )
 
 target_compile_definitions(rs_editor_core PUBLIC NOMINMAX UNICODE _UNICODE)

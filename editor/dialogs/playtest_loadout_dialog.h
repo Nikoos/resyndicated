@@ -25,49 +25,9 @@
 
 #include <windows.h>
 #include <string>
-#include <vector>
+#include "playtest_loadout.h"
 
 namespace rs_win_editor {
-
-struct AgentLoadoutData {
-    bool active = true;
-    int modLegs = 0;   // 0=None, 1=V1, 2=V2, 3=V3
-    int modArms = 0;
-    int modChest = 0;
-    int modHeart = 0;
-    int modEyes = 0;
-    int modBrain = 0;
-    std::vector<std::string> weapons; // max 8 weapons
-};
-
-struct PlaytestLaunchSettings {
-    int windowScale = 2; // 1, 2, 3, 4
-    float mapZoom = 1.0f; // 1.0, 1.5, 2.0, 2.5, 3.0
-    bool fullscreen = false;
-    bool noAudio = false;
-    std::string logOption = "None"; // "None", "ALL", "GAME", "KERNEL", "Custom"
-    std::string customLogFlags;
-    bool showCoordinates = false;
-    bool showAgentPaths = false;
-    bool showStats = false;
-};
-
-struct PlaytestFactionSettings {
-    int funds = 100000;
-    std::string companyName = "EUROCORP";
-    int color = 0; // 0..7
-    int logo = 0;  // 0..39
-    int researchLevel = 0; // 0=None (Shotgun), 1=Mid-Level (Uzi), 2=Maximum (Minigun)
-};
-
-struct PlaytestLoadoutData {
-    int activeSquadSize = 4; // 1 to 4
-    AgentLoadoutData agents[4];
-    PlaytestLaunchSettings launch;
-    PlaytestFactionSettings faction;
-};
-
-using PlaytestConfigurationData = PlaytestLoadoutData;
 
 class PlaytestLoadoutDialog {
 public:

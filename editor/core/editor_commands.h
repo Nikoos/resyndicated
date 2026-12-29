@@ -33,7 +33,7 @@
 #include "rs-kernel/model/vehicle.h"
 #include "rs-kernel/model/static.h"
 #include "rs-kernel/model/weapon.h"
-#include "objective_dialog.h"
+#include "objective_factory.h"
 
 namespace rs_win_editor {
 

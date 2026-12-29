@@ -20,7 +20,7 @@
  * 
  */
 
-#include "objective_dialog.h"
+#include "objective_factory.h"
 
 #include <vector>
 
@@ -31,7 +31,7 @@
 
 namespace rs_win_editor {
 
-ObjectiveDialogData ObjectiveDialog::extractDataFromObjective(rs_knl::Mission *pMission, rs_knl::ObjectiveDesc *pObj) {
+ObjectiveDialogData extractDataFromObjective(rs_knl::Mission *pMission, rs_knl::ObjectiveDesc *pObj) {
     ObjectiveDialogData d;
     if (!pObj) return d;
     d.msg = pObj->msg;
@@ -83,7 +83,7 @@ ObjectiveDialogData ObjectiveDialog::extractDataFromObjective(rs_knl::Mission *p
     return d;
 }
 
-rs_knl::ObjectiveDesc* ObjectiveDialog::createObjectiveFromData(rs_knl::Mission *pMission, const ObjectiveDialogData &data) {
+rs_knl::ObjectiveDesc* createObjectiveFromData(rs_knl::Mission *pMission, const ObjectiveDialogData &data) {
     if (!pMission) return nullptr;
 
     rs_knl::ObjectiveDesc *res = nullptr;

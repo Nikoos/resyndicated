@@ -22,11 +22,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "editor_config.h"
-#include "playtest_loadout_dialog.h"
+#include "playtest_loadout.h"
 #include "sprite_rasterizer.h"
-#include "new_mission_dialog.h"
-#include "save_mission_as_dialog.h"
-#include "mission_properties_dialog.h"
+#include "briefing_io.h"
+#include "mission_dialog_data.h"
 #include "rs-kernel/mgr/mission_triad.h"
 #include "rs-utils/io/configfile.h"
 #include "rs-utils/io/resyndconfig.h"
@@ -279,15 +278,15 @@ TEST_CASE("NewMission and SaveMissionAs Dialog Data", "[editor][dialogs]") {
 
 TEST_CASE("MissionProperties Multi-Language Briefing Tracking", "[editor][briefing]") {
     SECTION("Briefing filename generation across languages") {
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(4, 0) == "miss04.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(4, 1) == "miss104.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(4, 2) == "miss204.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(4, 3) == "miss304.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(4, 0) == "miss04.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(4, 1) == "miss104.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(4, 2) == "miss204.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(4, 3) == "miss304.dat");
 
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(99, 0) == "miss99.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(99, 1) == "miss199.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(99, 2) == "miss299.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(99, 3) == "miss399.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(99, 0) == "miss99.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(99, 1) == "miss199.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(99, 2) == "miss299.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(99, 3) == "miss399.dat");
     }
 
     SECTION("MissionPropertiesData in-memory stashing and slot switching") {
@@ -675,10 +674,10 @@ TEST_CASE("MissionPropertiesData Structure and Source Directory Tracking", "[edi
         REQUIRE(props.techLevel == 3);
         REQUIRE(props.initialTechLevel == 3);
 
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(99, 0) == "miss99.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(99, 1) == "miss199.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(99, 2) == "miss299.dat");
-        REQUIRE(MissionPropertiesDialog::getBriefingFilename(99, 3) == "miss399.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(99, 0) == "miss99.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(99, 1) == "miss199.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(99, 2) == "miss299.dat");
+        REQUIRE(BriefingIO::getBriefingFilename(99, 3) == "miss399.dat");
     }
 }
 

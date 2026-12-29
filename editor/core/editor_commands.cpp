@@ -936,7 +936,7 @@ AddObjectiveCommand::AddObjectiveCommand(rs_knl::Mission *pMission, const Object
 
 bool AddObjectiveCommand::execute() {
     if (!pMission_) return false;
-    rs_knl::ObjectiveDesc *obj = ObjectiveDialog::createObjectiveFromData(pMission_, data_);
+    rs_knl::ObjectiveDesc *obj = createObjectiveFromData(pMission_, data_);
     if (!obj) return false;
     pMission_->addObjective(obj);
     return true;
@@ -961,7 +961,7 @@ EditObjectiveCommand::EditObjectiveCommand(rs_knl::Mission *pMission, size_t ind
 
 bool EditObjectiveCommand::execute() {
     if (!pMission_ || index_ >= pMission_->numObjectives()) return false;
-    rs_knl::ObjectiveDesc *newObj = ObjectiveDialog::createObjectiveFromData(pMission_, newData_);
+    rs_knl::ObjectiveDesc *newObj = createObjectiveFromData(pMission_, newData_);
     if (!newObj) return false;
     pMission_->replaceObjective(index_, newObj);
     return true;
@@ -969,7 +969,7 @@ bool EditObjectiveCommand::execute() {
 
 bool EditObjectiveCommand::undo() {
     if (!pMission_ || index_ >= pMission_->numObjectives()) return false;
-    rs_knl::ObjectiveDesc *oldObj = ObjectiveDialog::createObjectiveFromData(pMission_, oldData_);
+    rs_knl::ObjectiveDesc *oldObj = createObjectiveFromData(pMission_, oldData_);
     if (!oldObj) return false;
     pMission_->replaceObjective(index_, oldObj);
     return true;
@@ -992,7 +992,7 @@ bool DeleteObjectiveCommand::execute() {
 
 bool DeleteObjectiveCommand::undo() {
     if (!pMission_) return false;
-    rs_knl::ObjectiveDesc *oldObj = ObjectiveDialog::createObjectiveFromData(pMission_, oldData_);
+    rs_knl::ObjectiveDesc *oldObj = createObjectiveFromData(pMission_, oldData_);
     if (!oldObj) return false;
     pMission_->insertObjective(index_, oldObj);
     return true;
@@ -1017,7 +1017,7 @@ bool ClearObjectivesCommand::undo() {
     if (!pMission_) return false;
     pMission_->clearObjectives();
     for (const auto &d : oldDataList_) {
-        rs_knl::ObjectiveDesc *obj = ObjectiveDialog::createObjectiveFromData(pMission_, d);
+        rs_knl::ObjectiveDesc *obj = createObjectiveFromData(pMission_, d);
         if (obj) {
             pMission_->addObjective(obj);
         }

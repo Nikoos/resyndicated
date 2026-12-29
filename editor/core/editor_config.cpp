@@ -21,13 +21,14 @@
  */
 
 #include "editor_config.h"
-#include "playtest_loadout_dialog.h"
+#include "playtest_loadout.h"
 #include "rs-utils/io/file.h"
 #include "rs-utils/io/resyndconfig.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <format>
 #include <fstream>
 #include <string>
 #include <vector>

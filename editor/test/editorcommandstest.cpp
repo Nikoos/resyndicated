@@ -23,7 +23,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "editor_commands.h"
-#include "ai_tactics_dialog.h"
+#include "ai_tactics.h"
 #include "testcase.h"
 #include "rs-engine/appcontext.h"
 #include "rs-engine/system/system.h"
@@ -716,7 +716,7 @@ TEST_CASE("Editor Commands for Ground Weapons", "[editor][commands][weapon][requ
     }
 }
 
-TEST_CASE("AiTacticsDialog resolveInitialFactionForAgent selects Global fallback when applicable", "[editor][aitactics]") {
+TEST_CASE("AI tactics resolveInitialFactionForAgent selects Global fallback when applicable", "[editor][aitactics]") {
     rs_knl::Mission mission;
     mission.initDefaultTactics();
 
@@ -724,28 +724,28 @@ TEST_CASE("AiTacticsDialog resolveInitialFactionForAgent selects Global fallback
     mission.tactics().entries[0].faction_id = LevelData::kAIFactionWildcard;
     mission.tactics().entries[0].mode = LevelData::kAITacticModeEliminateFaction;
     mission.tactics().entries[0].sub_filter = 0;
-    CHECK(rs_win_editor::AiTacticsDialog::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionBlue) ==
+    CHECK(rs_win_editor::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionBlue) ==
           LevelData::kAIFactionBlue);
 
     // 2. Enabled Global (Wildcard 255) chain only -> falls back to Global (255) for any faction
     int tWild = mission.addTactic(LevelData::kAIFactionWildcard, LevelData::kAITacticModeWaitProximity, 200, 0, 0, 0);
     REQUIRE(tWild > 0);
-    CHECK(rs_win_editor::AiTacticsDialog::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionBlue) ==
+    CHECK(rs_win_editor::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionBlue) ==
           LevelData::kAIFactionWildcard);
-    CHECK(rs_win_editor::AiTacticsDialog::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionOrange) ==
+    CHECK(rs_win_editor::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionOrange) ==
           LevelData::kAIFactionWildcard);
 
     // 3. Adding a Faction 1 specific chain opens Faction 1 for Faction 1 agents, while Faction 2 still opens Global (255)
     int tF1 = mission.addTactic(LevelData::kAIFactionBlue, LevelData::kAITacticModeEliminateFaction, 0, 0, 0, 0);
     REQUIRE(tF1 > 0);
-    CHECK(rs_win_editor::AiTacticsDialog::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionBlue) ==
+    CHECK(rs_win_editor::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionBlue) ==
           LevelData::kAIFactionBlue);
-    CHECK(rs_win_editor::AiTacticsDialog::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionOrange) ==
+    CHECK(rs_win_editor::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionOrange) ==
           LevelData::kAIFactionWildcard);
 
     // 4. Disabling the Global chain restores Faction 2 opening Faction 2 directly
     mission.tactics().entries[tWild].sub_filter |= LevelData::kAITacticFlagDisabled;
-    CHECK(rs_win_editor::AiTacticsDialog::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionOrange) ==
+    CHECK(rs_win_editor::resolveInitialFactionForAgent(&mission, LevelData::kAIFactionOrange) ==
           LevelData::kAIFactionOrange);
 }
 

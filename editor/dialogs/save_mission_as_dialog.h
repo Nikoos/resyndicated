@@ -24,23 +24,11 @@
 #define EDITOR_SAVE_MISSION_AS_DIALOG_H_
 
 #include <windows.h>
-#include <string>
 #include <filesystem>
-#include "rs-kernel/mgr/mission_triad.h"
+#include "mission_dialog_data.h"
 #include "mission_properties_dialog.h"
 
 namespace rs_win_editor {
-
-struct SaveMissionAsDialogData {
-    int targetMissionId = 1;
-    int targetMapId = 1;
-    int targetLanguage = 0;
-    std::filesystem::path targetDir;
-    bool saveCustomMapCopy = true;
-    rs_knl::MissionTriadPaths resolvedPaths;
-    bool availableLanguages[4] = { true, false, false, false };
-    bool modifiedLanguages[4] = { false, false, false, false };
-};
 
 class SaveMissionAsDialog {
 public:
