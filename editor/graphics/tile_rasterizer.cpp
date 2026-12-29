@@ -111,6 +111,8 @@ bool TileRasterizer::setPalette(int paletteId) {
 
     delete[] paletteData;
 
+    // The scaled tiles have the old colors
+    cachedScale_ = 0.0f;
     // Refresh 32-bit BGRA array for all tiles
     for (auto &tile : tiles_) {
         for (int i = 0; i < 64 * 48; ++i) {
@@ -201,28 +203,49 @@ Bitmap TileRasterizer::createThumbnail(uint8_t id) const {
     return thumbnail;
 }
 
+namespace {
+
+//! Copies the opaque pixels of an image: the transparent ones are 0
+void blit(uint32_t *dst, int dstW, int dstH, const uint32_t *image, int width, int height, int x, int y) {
+    const int xStart = std::max(0, -x);
+    const int xEnd = std::min(width, dstW - x);
+    const int yEnd = std::min(height, dstH - y);
+    for (int row = std::max(0, -y); row < yEnd; ++row) {
+        const uint32_t *srcRow = image + row * width;
+        uint32_t *dstRow = dst + (y + row) * dstW + x;
+        // Without a branch, so that the compiler can use vector instructions
+        for (int col = xStart; col < xEnd; ++col) {
+            dstRow[col] = srcRow[col] != 0 ? srcRow[col] : dstRow[col];
+        }
+    }
+}
+
+} // namespace
+
 void TileRasterizer::drawTile(uint32_t *dst, int dstW, int dstH, uint8_t tileId, int x, int y) const {
-    if (x <= -64 || x >= dstW || y <= -48 || y >= dstH) return;
-
     const WinTile &tile = tiles_[tileId];
-    if (!tile.notAlpha) return;
+    if (tile.notAlpha) blit(dst, dstW, dstH, tile.bgra.data(), 64, 48, x, y);
+}
 
-    int sxStart = (x < 0) ? -x : 0;
-    int sxEnd   = (x + 64 > dstW) ? (dstW - x) : 64;
-    int syStart = (y < 0) ? -y : 0;
-    int syEnd   = (y + 48 > dstH) ? (dstH - y) : 48;
-
-    for (int sy = syStart; sy < syEnd; ++sy) {
-        const uint32_t *srcRow = &tile.bgra[sy * 64];
-        uint32_t *dstRow = &dst[(y + sy) * dstW + x];
-
-        for (int sx = sxStart; sx < sxEnd; ++sx) {
-            uint32_t pix = srcRow[sx];
-            if ((pix & 0xFF000000) != 0) {
-                dstRow[sx] = pix;
+const std::vector<uint32_t> &TileRasterizer::scaledTile(uint8_t tileId, float scale) const {
+    if (scale != cachedScale_) {
+        for (auto &pixels : scaledTiles_) pixels.clear();
+        cachedScale_ = scale;
+    }
+    std::vector<uint32_t> &pixels = scaledTiles_[tileId];
+    if (pixels.empty()) {
+        const int width = static_cast<int>(64 * scale);
+        const int height = static_cast<int>(48 * scale);
+        const float invScale = 1.0f / scale;
+        pixels.reserve(static_cast<size_t>(width) * height);
+        for (int y = 0; y < height; ++y) {
+            const int sy = std::min(47, static_cast<int>(y * invScale));
+            for (int x = 0; x < width; ++x) {
+                pixels.push_back(tiles_[tileId].bgra[sy * 64 + std::min(63, static_cast<int>(x * invScale))]);
             }
         }
     }
+    return pixels;
 }
 
 void TileRasterizer::drawTileScaled(uint32_t *dst, int dstW, int dstH, uint8_t tileId, int x, int y, float scale) const {
@@ -230,76 +253,29 @@ void TileRasterizer::drawTileScaled(uint32_t *dst, int dstW, int dstH, uint8_t t
         drawTile(dst, dstW, dstH, tileId, x, y);
         return;
     }
-
-    int scaledW = static_cast<int>(64 * scale);
-    int scaledH = static_cast<int>(48 * scale);
-    if (x <= -scaledW || x >= dstW || y <= -scaledH || y >= dstH) return;
-
-    const WinTile &tile = tiles_[tileId];
-    if (!tile.notAlpha) return;
-
-    int dxStart = std::max(0, -x);
-    int dxEnd   = std::min(scaledW, dstW - x);
-    int dyStart = std::max(0, -y);
-    int dyEnd   = std::min(scaledH, dstH - y);
-
-    float invScale = 1.0f / scale;
-
-    for (int dy = dyStart; dy < dyEnd; ++dy) {
-        int sy = std::min(47, static_cast<int>(dy * invScale));
-        const uint32_t *srcRow = &tile.bgra[sy * 64];
-        uint32_t *dstRow = &dst[(y + dy) * dstW + x];
-
-        for (int dx = dxStart; dx < dxEnd; ++dx) {
-            int sx = std::min(63, static_cast<int>(dx * invScale));
-            uint32_t pix = srcRow[sx];
-            if ((pix & 0xFF000000) != 0) {
-                dstRow[dx] = pix;
-            }
-        }
-    }
+    if (!tiles_[tileId].notAlpha) return;
+    blit(dst, dstW, dstH, scaledTile(tileId, scale).data(), static_cast<int>(64 * scale), static_cast<int>(48 * scale), x, y);
 }
 
 void TileRasterizer::drawTileScaledAlpha(uint32_t *dst, int dstW, int dstH, uint8_t tileId, int x, int y, float scale, uint8_t alpha) const {
-    int scaledW = static_cast<int>(64 * scale);
-    int scaledH = static_cast<int>(48 * scale);
-    if (x <= -scaledW || x >= dstW || y <= -scaledH || y >= dstH) return;
+    if (!tiles_[tileId].notAlpha) return;
 
-    const WinTile &tile = tiles_[tileId];
-    if (!tile.notAlpha) return;
-
-    int dxStart = std::max(0, -x);
-    int dxEnd   = std::min(scaledW, dstW - x);
-    int dyStart = std::max(0, -y);
-    int dyEnd   = std::min(scaledH, dstH - y);
-
-    float invScale = 1.0f / scale;
-    uint32_t invAlpha = 255 - alpha;
-
-    for (int dy = dyStart; dy < dyEnd; ++dy) {
-        int sy = std::min(47, static_cast<int>(dy * invScale));
-        const uint32_t *srcRow = &tile.bgra[sy * 64];
-        uint32_t *dstRow = &dst[(y + dy) * dstW + x];
-
-        for (int dx = dxStart; dx < dxEnd; ++dx) {
-            int sx = std::min(63, static_cast<int>(dx * invScale));
-            uint32_t sPix = srcRow[sx];
-            if ((sPix & 0xFF000000) != 0) {
-                uint32_t dPix = dstRow[dx];
-                uint32_t sb = (sPix & 0xFF);
-                uint32_t sg = ((sPix >> 8) & 0xFF);
-                uint32_t sr = ((sPix >> 16) & 0xFF);
-
-                uint32_t db = (dPix & 0xFF);
-                uint32_t dg = ((dPix >> 8) & 0xFF);
-                uint32_t dr = ((dPix >> 16) & 0xFF);
-
-                uint32_t rb = (sb * alpha + db * invAlpha) >> 8;
-                uint32_t rg = (sg * alpha + dg * invAlpha) >> 8;
-                uint32_t rr = (sr * alpha + dr * invAlpha) >> 8;
-
-                dstRow[dx] = 0xFF000000 | (rr << 16) | (rg << 8) | rb;
-            }
+    const int width = static_cast<int>(64 * scale);
+    const uint32_t *image = scaledTile(tileId, scale).data();
+    const uint32_t invAlpha = 255 - alpha;
+    const int xStart = std::max(0, -x);
+    const int xEnd = std::min(width, dstW - x);
+    const int yEnd = std::min(static_cast<int>(48 * scale), dstH - y);
+    for (int row = std::max(0, -y); row < yEnd; ++row) {
+        const uint32_t *srcRow = image + row * width;
+        uint32_t *dstRow = dst + (y + row) * dstW + x;
+        for (int col = xStart; col < xEnd; ++col) {
+            const uint32_t s = srcRow[col];
+            const uint32_t d = dstRow[col];
+            // Red and blue together: each product fits in 16 bits
+            const uint32_t rb = (((s & 0xFF00FF) * alpha + (d & 0xFF00FF) * invAlpha) >> 8) & 0xFF00FF;
+            const uint32_t g = (((s & 0xFF00) * alpha + (d & 0xFF00) * invAlpha) >> 8) & 0xFF00;
+            dstRow[col] = s != 0 ? 0xFF000000 | rb | g : d;
         }
     }
 }

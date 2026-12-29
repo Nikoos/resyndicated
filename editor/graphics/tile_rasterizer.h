@@ -77,6 +77,12 @@ public:
 
 private:
     TileRasterizer() = default;
+    //! Scales a tile the first time, then returns the same pixels until the scale or the palette changes
+    const std::vector<uint32_t> &scaledTile(uint8_t tileId, float scale) const;
+
+    //! The tiles already drawn at cachedScale_. The editors only draw from one thread.
+    mutable std::array<std::vector<uint32_t>, 256> scaledTiles_;
+    mutable float cachedScale_ = 0.0f;
 
 private:
     std::array<WinTile, 256> tiles_;
