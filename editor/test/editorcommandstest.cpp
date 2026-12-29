@@ -1198,6 +1198,22 @@ TEST_CASE("The AI tactics follow a ped who gets a new id", "[editor][commands][r
     CHECK(isSameTactics());
 }
 
+// The place of the deleted ped is the first free one of the squad, and nothing says that a tactic still refers to it
+TEST_CASE("A new agent does not become the target of a deleted ped", "[editor][commands][requires-data]") {
+    CommandsFixture f(30);
+    rs_knl::Mission *m = f.m;
+    const LevelData::AITactic *pTactic = nullptr;
+    for (const LevelData::AITactic &tactic : m->tactics().entries) {
+        if (!pTactic && tactic.mode == LevelData::kAITacticModeAssassinatePed) pTactic = &tactic;
+    }
+    REQUIRE(pTactic != nullptr);
+    rs_knl::PedInstance *pTarget = m->resolveTacticPed(rs_utl::READ_LE_UINT16(pTactic->param1));
+    REQUIRE(pTarget != nullptr);
+    REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, pTarget));
+    REQUIRE(f.run<rs_win_editor::SpawnPedCommand>(m, rs_knl::PedInstance::kPedTypeAgent, TilePoint(60, 60, 2), 0, 1, 0, 5));
+    CHECK(m->resolveTacticPed(rs_utl::READ_LE_UINT16(pTactic->param1)) == nullptr);
+}
+
 TEST_CASE("A new id does not stay after its command is undone", "[editor][commands][requires-data]") {
     CommandsFixture f(2);
     rs_knl::Mission *m = f.m;

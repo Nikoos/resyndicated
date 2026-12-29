@@ -27,11 +27,14 @@
 #include <cstdint>
 #include <functional>
 #include <numeric>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "editing_scene.h"
 #include "mission_session.h"
 #include "smallmission.h"
+#include "rs-kernel/model/static.h"
 
 using rs_imgui_editor::EditingScene;
 using rs_imgui_editor::Tool;
@@ -93,8 +96,9 @@ TEST_CASE("The editing scene works without a mission", "[editor][editing]") {
     rs_win_editor::EditorCommandStack commands;
     EditingScene scene(commands);
     scene.setViewSize(kViewWidth, kViewHeight);
+    scene.setPlacement({ &rs_win_editor::entityTemplates(rs_win_editor::EntityKind::Actor).front() });
     std::vector<uint32_t> pixels(kViewWidth * kViewHeight);
-    for (const Tool tool : { Tool::SelectEntity, Tool::SelectTile, Tool::Pencil, Tool::BoxFill }) {
+    for (const Tool tool : { Tool::SelectEntity, Tool::SelectTile, Tool::Pencil, Tool::BoxFill, Tool::Place }) {
         scene.setTool(tool);
         scene.press(100, 100);
         scene.hover(200, 200);
@@ -421,6 +425,177 @@ TEST_CASE_METHOD(SceneFixture, "A click places an entity", "[editor][editing][pl
         CHECK(scene.takeProblem().empty());
         CHECK(commands.undoCount() == 4);
     }
+}
+
+namespace {
+
+//! A scene where the Place tool adds a mailbox
+struct PlaceFixture : SceneFixture {
+    PlaceFixture() {
+        // The whole map, and what is around it
+        scene.setZoom(0.5f);
+        scene.centerOnTile(TilePoint(8, 8, 1));
+        scene.setTool(Tool::Place);
+        for (const rs_win_editor::EntityTemplate &entity : rs_win_editor::entityTemplates(rs_win_editor::EntityKind::Static)) {
+            if (std::string(entity.name) == "Mailbox") scene.setPlacement({ &entity });
+        }
+        REQUIRE(scene.placement().pTemplate != nullptr);
+    }
+
+    bool hasPreview() {
+        std::vector<uint32_t> pixels(kViewWidth * kViewHeight);
+        scene.renderOverlays(pixels.data());
+        return std::any_of(pixels.begin(), pixels.end(), [](uint32_t pixel) { return pixel != 0; });
+    }
+};
+
+} // namespace
+
+TEST_CASE_METHOD(PlaceFixture, "The entity is placed where its preview was", "[editor][editing][placement]") {
+    SECTION("With the automatic layer") {}
+    SECTION("With a layer chosen by hand") {
+        const int z = GENERATE(0, 1, kMapHeight - 1);
+        scene.setLayerAutomatic(false);
+        scene.setActiveZ(z);
+        hover(screen(8, 8, z));
+        CHECK(scene.target().tz == z);
+    }
+    SECTION("In the slice, which does not move") {
+        const int z = GENERATE(0, 1, kMapHeight - 1);
+        scene.setSliceView(true);
+        scene.setActiveZ(z);
+        hover(screen(8, 8, z));
+        CHECK(scene.target().tz == z);
+    }
+    SECTION("In the slice of the automatic layer") {
+        hover(screen(8, 8, 0));
+        REQUIRE(scene.isLayerAutomatic());
+        REQUIRE(scene.activeZ() > 0);
+        scene.setSliceView(true);
+    }
+    const int oldZ = scene.isLayerAutomatic() && !scene.isSliceView() ? -1 : scene.activeZ();
+
+    // Over the whole view: the buildings, the edges of the map and what is around it
+    int numPlaced = 0, numOutside = 0;
+    for (int y = 3; y < kViewHeight; y += 19) {
+        for (int x = 1; x < kViewWidth; x += 23) {
+            INFO("Mouse " << x << ", " << y);
+            scene.hover(x, y);
+            const bool hasTarget = scene.hasTarget();
+            const TilePoint target = scene.target();
+            REQUIRE(hasPreview() == hasTarget);
+            scene.press(x, y);
+            scene.release();
+            REQUIRE(scene.takeProblem().empty());
+            REQUIRE(mission.get()->numStatics() == (hasTarget ? 1u : 0u));
+            if (oldZ >= 0) REQUIRE(scene.activeZ() == oldZ);
+            if (!hasTarget) {
+                ++numOutside;
+                continue;
+            }
+            ++numPlaced;
+            const TilePoint position = mission.get()->statics(0)->position();
+            REQUIRE(isSamePosition(position, target));
+            REQUIRE((position.tx >= 0 && position.tx < kMapSize && position.ty >= 0 && position.ty < kMapSize));
+            REQUIRE((position.tz >= 0 && position.tz < kMapHeight));
+            scene.undo();
+            REQUIRE_FALSE(commands.canUndo());
+        }
+    }
+    CHECK(numPlaced > 100);
+    CHECK(numOutside > 100);
+}
+
+// Next to the first tiles of the map, the place inside the tile is negative: Map::screenToTilePoint() rounds towards zero
+TEST_CASE_METHOD(PlaceFixture, "The place of a new entity fits in the file", "[editor][editing][placement]") {
+    const bool isAutomatic = GENERATE(true, false);
+    if (!isAutomatic) {
+        scene.setLayerAutomatic(false);
+        scene.setActiveZ(1);
+    }
+    int numTargets = 0, numWrong = 0;
+    for (int y = 0; y < kViewHeight; y += 5) {
+        for (int x = 0; x < kViewWidth; x += 7) {
+            scene.hover(x, y);
+            if (!scene.hasTarget()) continue;
+            ++numTargets;
+            const TilePoint target = scene.target();
+            if (target.ox < 0 || target.ox > 255 || target.oy < 0 || target.oy > 255) ++numWrong;
+        }
+    }
+    INFO(numTargets << " places");
+    CHECK(numWrong == 0);
+}
+
+TEST_CASE("The preview is drawn again when it changes", "[editor][editing][placement]") {
+    struct Scene : EditingScene {
+        using EditingScene::EditingScene;
+        void viewChanged() override { isOutdated = true; }
+        bool isOutdated = false;
+    };
+    SmallMission mission;
+    rs_win_editor::EditorCommandStack commands;
+    Scene scene(commands);
+    scene.setViewSize(kViewWidth, kViewHeight);
+    scene.setMission(mission.get(), 1);
+    scene.centerOnTile(TilePoint(8, 8, 1));
+    scene.setTool(Tool::Place);
+    const Point2D mouse = scene.mapPointToScreen(TilePoint(8, 8, 0, 128, 128));
+    scene.hover(mouse.x, mouse.y);
+
+    auto isOutdated = [&scene] { return std::exchange(scene.isOutdated, false); };
+    isOutdated();
+    scene.setPlacement({ &rs_win_editor::entityTemplates(rs_win_editor::EntityKind::Actor).front() });
+    CHECK(isOutdated());
+    scene.hover(mouse.x, mouse.y);
+    CHECK_FALSE(isOutdated());
+    // On the same tile
+    scene.hover(mouse.x + 4, mouse.y);
+    CHECK(isOutdated());
+}
+
+TEST_CASE_METHOD(PlaceFixture, "The palette keeps its choice when the mission changes", "[editor][editing][placement]") {
+    const Point2D mouse = screen(8, 8, 0);
+    hover(mouse);
+    REQUIRE(hasPreview());
+
+    SECTION("Without a mission") {
+        scene.setMission(nullptr, 0);
+        press(mouse);
+        CHECK_FALSE(hasPreview());
+        CHECK_FALSE(commands.canUndo());
+    }
+    scene.setMission(mission.get(), 2);
+    // The mouse did not move over the new map yet
+    CHECK_FALSE(scene.hasTarget());
+    CHECK_FALSE(hasPreview());
+    CHECK(scene.tool() == Tool::Place);
+    scene.centerOnTile(TilePoint(8, 8, 1));
+    press(mouse);
+    CHECK(mission.get()->numStatics() == 1);
+}
+
+TEST_CASE_METHOD(PlaceFixture, "A refused entity does not change the selection nor the history", "[editor][editing][placement]") {
+    rs_win_editor::EntityPlacement agent{ &rs_win_editor::entityTemplates(rs_win_editor::EntityKind::Actor).back() };
+    agent.factionId = 3;
+    scene.setPlacement(agent);
+    const Point2D mouse = screen(8, 8, 0);
+    for (int i = 0; i < 9; ++i) press(mouse);
+    CHECK_FALSE(scene.takeProblem().empty());
+    CHECK(scene.selectedEntity() == mission.get()->ped(7));
+    scene.undo();
+    press(mouse);
+    REQUIRE(mission.get()->numPeds() == 8);
+    scene.undo();
+    scene.undo();
+    agent.factionId = 99;
+    scene.setPlacement(agent);
+    press(mouse);
+    CHECK_FALSE(scene.takeProblem().empty());
+    CHECK(commands.undoCount() == 6);
+    scene.redo();
+    scene.redo();
+    CHECK(mission.get()->numPeds() == 8);
 }
 
 TEST_CASE_METHOD(SceneFixture, "The box fills a rectangle", "[editor][editing]") {

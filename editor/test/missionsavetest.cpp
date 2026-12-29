@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -42,7 +43,13 @@
 #include "rs-engine/gfx/tile.h"
 #include "rs-kernel/mgr/missionmanager.h"
 #include "rs-kernel/model/map.h"
+#include "rs-kernel/model/objectivedesc.h"
 #include "rs-kernel/model/ped.h"
+#include "rs-kernel/model/static.h"
+#include "rs-kernel/model/train.h"
+#include "rs-kernel/model/vehicle.h"
+#include "rs-kernel/model/weapon.h"
+#include "rs-utils/common.h"
 
 using rs_imgui_editor::MissionSession;
 using rs_imgui_editor::SavePlan;
@@ -90,6 +97,61 @@ TilePoint movePed(MissionSession &session) {
     session.commands().pushAndExecute(
         std::make_unique<rs_win_editor::MoveEntityCommand>(pPed, position, destination, session.mission()));
     return destination;
+}
+
+std::string describe(const TilePoint &p) {
+    return std::format("({} {} {} {} {} {})", p.tx, p.ty, p.tz, p.ox, p.oy, p.oz);
+}
+
+//! What the file must keep of a ped, except its number, which can change when an agent needs its place
+std::string describe(rs_knl::PedInstance *pPed) {
+    // The loader does not use the state of a ped with a route
+    const bool isScripted = !pPed->scriptSteps().empty();
+    std::string text = std::format("ped type {} our {} faction {} {} dir {} anim {} health {} state {} ipa {} {} {}", int(pPed->type()),
+                                   pPed->isOurAgent(), pPed->type() == rs_knl::PedInstance::kPedTypeAgent ? int(pPed->factionId()) : -1,
+                                   describe(pPed->position()), pPed->direction(), pPed->baseAnim(), pPed->health(), isScripted || pPed->isDead() ? 0 : pPed->initialLevelState(),
+                                   pPed->ipaPresetLock(IPAStim::Adrenaline), pPed->ipaPresetLock(IPAStim::Intelligence),
+                                   pPed->ipaPresetLock(IPAStim::Perception));
+    if (rs_knl::Vehicle *pVehicle = pPed->inVehicle()) {
+        text += std::format(" in vehicle #{}{}", pVehicle->id(), pVehicle->getDriver() == pPed ? " as its driver" : "");
+    }
+    // The weapons of the squads are not in their records
+    const size_t numWeapons = pPed->type() == rs_knl::PedInstance::kPedTypeAgent ? 0 : pPed->numWeapons();
+    for (size_t i = 0; i < numWeapons; ++i) text += std::format(" weapon {}", int(pPed->weapon(i)->type()));
+    for (const auto &step : pPed->scriptSteps()) text += std::format(" [{} {} {}]", step.type, describe(step.targetPos), step.param);
+    return text;
+}
+
+std::string describe(rs_knl::Vehicle *pVehicle) {
+    return std::format("vehicle #{} type {} {} dir {} anim {} health {} driver {}", pVehicle->id(), int(pVehicle->getType()),
+                       describe(pVehicle->position()), pVehicle->direction(), pVehicle->getDrawAnimation(), pVehicle->health(),
+                       pVehicle->getDriver() ? describe(pVehicle->getDriver()) : "none");
+}
+
+std::string describe(rs_knl::Static *pStatic) {
+    return std::format("static #{} type {} {} orientation {} anim {}", pStatic->id(), pStatic->subType(), describe(pStatic->position()),
+                       pStatic->orientation(), pStatic->getDrawAnimation());
+}
+
+std::string describe(rs_knl::WeaponInstance *pWeapon) {
+    return std::format("weapon {} {}", int(pWeapon->type()), describe(pWeapon->position()));
+}
+
+//! What is in the mission, in the same order after it is opened again
+std::vector<std::string> describe(rs_knl::Mission &mission) {
+    std::vector<std::string> lines;
+    for (size_t i = 0; i < mission.numPeds(); ++i) lines.push_back(std::format("#{} ", mission.ped(i)->id()) + describe(mission.ped(i)));
+    for (size_t i = 0; i < mission.numVehicles(); ++i) lines.push_back(describe(mission.vehicle(i)));
+    for (size_t i = 0; i < mission.numStatics(); ++i) lines.push_back(describe(mission.statics(i)));
+    for (size_t i = 0; i < mission.numWeaponsOnGround(); ++i) lines.push_back(describe(mission.weaponOnGround(i)));
+    std::sort(lines.begin(), lines.end());
+    return lines;
+}
+
+//! Compares two lists of lines, but only shows the first difference
+void checkLines(const std::vector<std::string> &found, const std::vector<std::string> &expected) {
+    const auto [it, itExpected] = std::mismatch(found.begin(), found.end(), expected.begin(), expected.end());
+    CHECK((it == found.end() ? "nothing" : *it) == (itExpected == expected.end() ? "nothing" : *itExpected));
 }
 
 } // namespace
@@ -487,6 +549,268 @@ TEST_CASE("A mission is saved", "[editor][save][requires-data]") {
         const std::vector<int> others = session.planSave({ current.folder, kOtherId + 1, 2 }).missionsWithSameMap;
         CHECK(std::find(others.begin(), others.end(), 2) != others.end());
     }
+}
+
+TEST_CASE("The placed entities are the same when the mission is opened again", "[editor][save][placement][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the placed entities");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_placement_save_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    REQUIRE(session.openMission(1, error));
+    int count = 0;
+    auto place = [&](const EntityPlacement &placement) {
+        const TilePoint position(20 + count % 60, 20 + count / 60, 1 + count % 4, (count * 37) % 256, (count * 91) % 256);
+        std::string problem;
+        INFO(placement.pTemplate->name << " " << int(placement.orientation));
+        CHECK(placeEntity(session.commands(), *session.mission(), placement, position, problem) != nullptr);
+        CHECK(problem.empty());
+        ++count;
+    };
+    auto placeAllDirections = [&](EntityPlacement placement) {
+        std::vector<OrientationChoice> orientations = placementOrientations(*placement.pTemplate);
+        if (orientations.empty()) orientations.push_back({ "", 0 });
+        for (const OrientationChoice &choice : orientations) {
+            placement.orientation = choice.value;
+            place(placement);
+        }
+    };
+    auto countWholeTrains = [&session] {
+        int numTrains = 0;
+        for (size_t i = 0; i < session.mission()->numVehicles(); ++i) {
+            int length = 0;
+            for (auto *pPart = dynamic_cast<rs_knl::TrainBody *>(session.mission()->vehicle(i)); pPart; pPart = pPart->getNext()) ++length;
+            if (length == 6) ++numTrains;
+        }
+        return numTrains;
+    };
+    bool hasTrains = false;
+    const auto &actors = entityTemplates(EntityKind::Actor);
+
+    SECTION("Characters") {
+        for (const EntityTemplate &entity : actors) {
+            if (!isAgent(entity)) placeAllDirections({ &entity });
+        }
+    }
+    SECTION("Agents") {
+        // The first ones move the peds who are in their part of the table
+        for (int factionId = 1; factionId <= 7; ++factionId) placeAllDirections({ &actors.back(), 0, false, factionId });
+    }
+    SECTION("Vehicles") {
+        for (const EntityTemplate &entity : entityTemplates(EntityKind::Vehicle)) {
+            if (entity.typeId != kFullTrainType) placeAllDirections({ &entity });
+        }
+    }
+    SECTION("Vehicles with a driver") {
+        size_t driver = 0;
+        for (const EntityTemplate &entity : entityTemplates(EntityKind::Vehicle)) {
+            if (entity.typeId == kFullTrainType || !canHaveDriver(entity)) continue;
+            // The last one is the agent
+            placeAllDirections({ &entity, 0, false, 1, &actors[driver++ % (actors.size() - 1)] });
+        }
+    }
+    SECTION("Trains") {
+        const EntityTemplate &train = entityTemplates(EntityKind::Vehicle).back();
+        REQUIRE(train.typeId == kFullTrainType);
+        placeAllDirections({ &train, 0, false, 1, &actors.front() });
+        CHECK(countWholeTrains() == 4);
+        hasTrains = true;
+    }
+    SECTION("Static objects") {
+        for (const EntityTemplate &entity : entityTemplates(EntityKind::Static)) placeAllDirections({ &entity });
+    }
+    SECTION("Weapons") {
+        for (const EntityTemplate &entity : entityTemplates(EntityKind::Weapon)) {
+            if (!rs_knl::Weapon::isAmericanRevoltOnly(static_cast<rs_knl::Weapon::WeaponType>(entity.typeId))) place({ &entity });
+        }
+    }
+
+    REQUIRE(count > 0);
+    const std::vector<std::string> placed = describe(*session.mission());
+    REQUIRE(session.save(session.currentTarget(), error));
+    checkLines(describe(*session.mission()), placed);
+    REQUIRE(session.openMission(1, error));
+    checkLines(describe(*session.mission()), placed);
+    if (hasTrains) CHECK(countWholeTrains() == 4);
+}
+
+TEST_CASE("The weapons share one table with the ones of the characters", "[editor][save][placement][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the weapon limit");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_weapon_limit_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    // Many of its characters have a weapon
+    REQUIRE(session.openMission(5, error));
+    auto countCarried = [&session] {
+        size_t count = 0;
+        for (size_t i = 0; i < session.mission()->numPeds(); ++i) {
+            rs_knl::PedInstance *pPed = session.mission()->ped(i);
+            if (pPed->type() != rs_knl::PedInstance::kPedTypeAgent) count += pPed->numWeapons();
+        }
+        return count;
+    };
+    const size_t numCarried = countCarried();
+    REQUIRE(numCarried > 0);
+
+    const EntityPlacement uzi{ &entityTemplates(EntityKind::Weapon)[2] };
+    std::string problem;
+    while (session.mission()->numWeaponsOnGround() < 1000 && placeEntity(session.commands(), *session.mission(), uzi, TilePoint(60, 60, 2), problem)) {}
+    CHECK(problem.find("512") != std::string::npos);
+    const size_t numPlaced = session.mission()->numWeaponsOnGround();
+    CHECK(numPlaced + numCarried <= 512);
+    CHECK(numPlaced > 300);
+    // The new characters have no weapon
+    CHECK(placeEntity(session.commands(), *session.mission(), { &entityTemplates(EntityKind::Actor)[7] }, TilePoint(61, 60, 2), problem) != nullptr);
+    CHECK(countCarried() == numCarried);
+
+    REQUIRE(session.save(session.currentTarget(), error));
+    REQUIRE(session.openMission(5, error));
+    CHECK(session.mission()->numWeaponsOnGround() == numPlaced);
+    CHECK(countCarried() == numCarried);
+}
+
+// The export gives new places to the weapons, and Mission keeps them: the next export does not find the original order any more
+TEST_CASE("A save before an undo does not change the next save", "[editor][save][placement][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the slots of the weapons");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_weapon_undo_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error, problem;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    REQUIRE(session.openMission(5, error));
+    REQUIRE(session.save(session.currentTarget(), error));
+    const Files saved = readFolder(folder.path());
+    REQUIRE(placeEntity(session.commands(), *session.mission(), { &entityTemplates(EntityKind::Weapon).front() }, TilePoint(60, 60, 2), problem) != nullptr);
+    REQUIRE(session.save(session.currentTarget(), error));
+    session.commands().undo();
+    REQUIRE(session.save(session.currentTarget(), error));
+    CHECK(changedFiles(saved, readFolder(folder.path())).empty());
+}
+
+// The export writes the routes with the old places of the weapons, before it gives them new ones
+TEST_CASE("A route to a weapon is kept when another weapon is placed", "[editor][save][placement][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the slots of the weapons");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_weapon_route_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error, problem;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    // Its weapon comes after the ones of the characters in the file
+    REQUIRE(session.openMission(5, error));
+    rs_knl::Mission *m = session.mission();
+    REQUIRE(m->numWeaponsOnGround() == 1);
+    const TilePoint position = m->weaponOnGround(0)->position();
+    const uint16_t pedId = m->ped(m->numPeds() - 1)->id();
+    rs_knl::ScriptStep step;
+    step.type = LevelData::kScenarioTypeUseObject;
+    step.targetEntityId = 0;
+    REQUIRE(session.commands().pushAndExecute(std::make_unique<ModifyPedRouteCommand>(
+        m, m->ped(m->numPeds() - 1), std::vector<rs_knl::ScriptStep>(), std::vector<rs_knl::ScriptStep>{ step }, false, false)));
+    REQUIRE(placeEntity(session.commands(), *m, { &entityTemplates(EntityKind::Weapon).front() }, TilePoint(60, 60, 2), problem) != nullptr);
+
+    REQUIRE(session.save(session.currentTarget(), error));
+    REQUIRE(session.openMission(5, error));
+    m = session.mission();
+    const rs_knl::PedInstance *pPed = m->ped(m->numPeds() - 1);
+    REQUIRE(pPed->id() == pedId);
+    REQUIRE_FALSE(pPed->scriptSteps().empty());
+    const int target = pPed->scriptSteps()[0].targetEntityId;
+    REQUIRE(target >= 0);
+    CHECK(describe(m->weaponOnGround(static_cast<size_t>(target))->position()) == describe(position));
+}
+
+TEST_CASE("A ped keeps everything when an agent takes its number", "[editor][save][placement][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the new numbers");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_renumbering_save_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(folder.path().string(), error));
+
+    //! The peds, with the numbers of the objectives and of the AI tactics that target them
+    auto describePeds = [](rs_knl::Mission &mission) {
+        std::vector<std::string> lines;
+        for (size_t i = 0; i < mission.numPeds(); ++i) {
+            rs_knl::PedInstance *pPed = mission.ped(i);
+            std::string line = describe(pPed);
+            for (size_t o = 0; o < mission.numObjectives(); ++o) {
+                auto *pTarget = dynamic_cast<rs_knl::TargetObjective *>(mission.objective(o));
+                if (pTarget && pTarget->target() == pPed) line += std::format(" objective {}", o);
+            }
+            const auto &tactics = mission.tactics().entries;
+            for (size_t t = 0; t < std::size(tactics); ++t) {
+                const bool isPedTarget = tactics[t].mode == LevelData::kAITacticModeAssassinatePed || tactics[t].mode == LevelData::kAITacticModePersuadePed;
+                if (isPedTarget && mission.resolveTacticPed(rs_utl::READ_LE_UINT16(tactics[t].param1)) == pPed) line += std::format(" tactic {}", t);
+            }
+            lines.push_back(line);
+        }
+        std::sort(lines.begin(), lines.end());
+        return lines;
+    };
+
+    // With routes, drivers, hidden records and targets of AI tactics in the places of the squads
+    const int missionId = GENERATE(12, 19, 28, 30, 32, 44);
+    INFO("Mission " << missionId);
+    REQUIRE(session.openMission(missionId, error));
+    rs_knl::Mission &mission = *session.mission();
+    std::vector<uint16_t> oldIds;
+    for (size_t i = 0; i < mission.numPeds(); ++i) oldIds.push_back(mission.ped(i)->id());
+
+    // The squads that are not full
+    std::string problem;
+    for (int factionId = 1; factionId <= 7; ++factionId) {
+        const EntityPlacement agent{ &entityTemplates(EntityKind::Actor).back(), 0, false, factionId };
+        while (placeEntity(session.commands(), mission, agent, TilePoint(60, 60, 2), problem)) {}
+    }
+    size_t numNewIds = 0;
+    for (size_t i = 0; i < oldIds.size(); ++i) {
+        if (mission.ped(i)->id() != oldIds[i]) ++numNewIds;
+    }
+    CHECK(numNewIds > 0);
+
+    const std::vector<std::string> expected = describePeds(mission);
+    REQUIRE(session.save(session.currentTarget(), error));
+    checkLines(describePeds(mission), expected);
+    REQUIRE(session.openMission(missionId, error));
+    checkLines(describePeds(*session.mission()), expected);
 }
 
 TEST_CASE("Saving a mission again gives the same files", "[editor][save][requires-data]") {

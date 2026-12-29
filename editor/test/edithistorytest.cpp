@@ -29,11 +29,13 @@
 #include <format>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "editing_scene.h"
 #include "editor_commands.h"
+#include "entity_placement.h"
 #include "mission_session.h"
 #include "testcase.h"
 #include "testfiles.h"
@@ -46,6 +48,7 @@
 #include "rs-kernel/model/train.h"
 #include "rs-kernel/model/vehicle.h"
 #include "rs-kernel/model/weapon.h"
+#include "rs-utils/common.h"
 
 using namespace rs_win_editor;
 using rs_imgui_editor::EditingScene;
@@ -71,13 +74,20 @@ std::string describe(const void *pObject) {
     return std::format("{}", pObject);
 }
 
+//! Returns the ped that an AI tactic targets now, or null
+const PedInstance *tacticTarget(const Mission &mission, const LevelData::AITactic &tactic) {
+    const bool hasTarget = tactic.mode == LevelData::kAITacticModeAssassinatePed || tactic.mode == LevelData::kAITacticModePersuadePed ||
+                           (tactic.mode == LevelData::kAITacticModeAgentCommand && tactic.sub_mode == LevelData::kAITacticCmdFollowEntity);
+    return hasTarget ? mission.resolveTacticPed(rs_utl::READ_LE_UINT16(tactic.param1)) : nullptr;
+}
+
 //! What the history must give back: the objects themselves, their order, their place and their links
 std::vector<std::string> describe(Mission &mission) {
     std::vector<std::string> lines;
     for (size_t i = 0; i < mission.numPeds(); ++i) {
         PedInstance *pPed = mission.ped(i);
-        std::string line = std::format("ped {} {} #{} {} dir {} health {} vehicle {} loop {}", i, describe(pPed), pPed->id(),
-                                       describe(pPed->position()), pPed->direction(), pPed->health(),
+        std::string line = std::format("ped {} {} #{} faction {} {} dir {} health {} vehicle {} loop {}", i, describe(pPed), pPed->id(),
+                                       pPed->factionId(), describe(pPed->position()), pPed->direction(), pPed->health(),
                                        describe(pPed->inVehicle()), pPed->isScriptLooping());
         for (const auto &step : pPed->scriptSteps()) {
             line += std::format(" [{} {} {} {}]", step.type, describe(step.targetPos), step.targetEntityId, step.param);
@@ -94,7 +104,8 @@ std::vector<std::string> describe(Mission &mission) {
         lines.push_back(line);
     }
     for (size_t i = 0; i < mission.numStatics(); ++i) {
-        lines.push_back(std::format("static {} {} {}", i, describe(mission.statics(i)), describe(mission.statics(i)->position())));
+        lines.push_back(std::format("static {} {} #{} {}", i, describe(mission.statics(i)), mission.statics(i)->id(),
+                                    describe(mission.statics(i)->position())));
     }
     for (size_t i = 0; i < mission.numWeaponsOnGround(); ++i) {
         const auto *pWeapon = mission.weaponOnGround(i);
@@ -109,6 +120,10 @@ std::vector<std::string> describe(Mission &mission) {
     }
     for (size_t i = 0; i < 4; ++i) {
         lines.push_back(std::format("spawn {} {} {}", i, describe(mission.getSquadSpawnPoint(i)), mission.getSquadSpawnOrientation(i)));
+    }
+    for (size_t i = 0; i < std::size(mission.tactics().entries); ++i) {
+        const LevelData::AITactic &tactic = mission.tactics().entries[i];
+        lines.push_back(std::format("tactic {} {} target {}", i, rs_utl::READ_LE_UINT16(tactic.param1), describe(tacticTarget(mission, tactic))));
     }
     return lines;
 }
@@ -155,6 +170,26 @@ void checkState(Mission &mission, const State &expected) {
     REQUIRE(found == wanted);
 }
 
+//! Two objects with the same id would be the same record of the level file
+void checkIds(Mission &mission) {
+    std::set<int> peds, vehicles, statics;
+    for (size_t i = 0; i < mission.numPeds(); ++i) {
+        const PedInstance *pPed = mission.ped(i);
+        INFO("Ped #" << pPed->id());
+        REQUIRE(peds.insert(pPed->id()).second);
+        REQUIRE((pPed->isOurAgent() ? pPed->id() < 4 : pPed->id() >= 8 && pPed->id() < 256));
+        if (!pPed->isOurAgent() && pPed->type() == PedInstance::kPedTypeAgent) REQUIRE(pPed->id() / 8 == pPed->factionId());
+    }
+    for (size_t i = 0; i < mission.numVehicles(); ++i) {
+        INFO("Vehicle #" << mission.vehicle(i)->id());
+        REQUIRE((vehicles.insert(mission.vehicle(i)->id()).second && mission.vehicle(i)->id() < 64));
+    }
+    for (size_t i = 0; i < mission.numStatics(); ++i) {
+        INFO("Static #" << mission.statics(i)->id());
+        REQUIRE((statics.insert(mission.statics(i)->id()).second && mission.statics(i)->id() < 400));
+    }
+}
+
 //! The content of the files of a mission
 std::vector<std::string> exportFiles(Mission &mission, const TempFolder &folder) {
     const auto level = folder.path() / "level";
@@ -174,6 +209,27 @@ public:
     }
 
     EditingScene &scene() { return scene_; }
+
+    //! Places something, or tries to, on or near the map. A half of the agents go to the given faction.
+    void place(int factionId) {
+        EntityPlacement placement;
+        // The actors have more rules than the others
+        const int kind = pick(6);
+        const auto &templates = entityTemplates(kind < 3 ? EntityKind::Actor : static_cast<EntityKind>(kind - 2));
+        placement.pTemplate = kind == 0 ? &templates.back() : &templates[static_cast<size_t>(pick(templates.size()))];
+        if (const auto orientations = placementOrientations(*placement.pTemplate); !orientations.empty()) {
+            placement.orientation = orientations[static_cast<size_t>(pick(orientations.size()))].value;
+        }
+        placement.isPlayerAgent = pick(4) == 0;
+        placement.factionId = pick(2) == 0 ? factionId : 1 + pick(7);
+        const auto &drivers = entityTemplates(EntityKind::Actor);
+        const auto driver = static_cast<size_t>(pick(drivers.size()));
+        if (!isAgent(drivers[driver])) placement.pDriver = &drivers[driver];
+        const TilePoint position{ pick(130) - 1, pick(100) - 1, pick(8), pick(256), pick(256) };
+        std::string problem;
+        const bool isPlaced = placeEntity(commands_, mission_, placement, position, problem) != nullptr;
+        REQUIRE(isPlaced == problem.empty());
+    }
 
     //! Adds one step to the history, or none
     void edit() {
@@ -364,6 +420,99 @@ TEST_CASE("Any sequence of changes is undone and redone", "[editor][history][req
     while (commands.canUndo()) editor.scene().undo();
     REQUIRE(mission.buildNavigationGraph());
     CHECK((readWalkableTiles(mission) == walkable));
+}
+
+TEST_CASE("Any sequence of placements is undone and redone", "[editor][history][placement][requires-data]") {
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the placement history");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_placement_history_test");
+    MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(dataDir, error));
+    struct Case {
+        int missionId;
+        //! A squad whose places are taken by other peds, some of them the target of an AI tactic
+        int factionId;
+        bool hasTarget;
+    };
+    const Case test = GENERATE(Case{ 28, 6, false }, Case{ 30, 5, true }, Case{ 36, 2, true }, Case{ 38, 1, true }, Case{ 44, 4, true });
+    INFO("Mission " << test.missionId);
+    REQUIRE(session.openMission(test.missionId, error));
+    Mission &mission = *session.mission();
+    EditorCommandStack &commands = session.commands();
+
+    auto readTargets = [&mission] {
+        std::vector<const PedInstance *> targets;
+        for (const auto &tactic : mission.tactics().entries) targets.push_back(tacticTarget(mission, tactic));
+        return targets;
+    };
+    auto readParameters = [&mission] {
+        std::vector<int> parameters;
+        for (const auto &tactic : mission.tactics().entries) parameters.push_back(rs_utl::READ_LE_UINT16(tactic.param1));
+        return parameters;
+    };
+    const std::vector<const PedInstance *> oldTargets = readTargets();
+    const std::vector<int> oldParameters = readParameters();
+    auto checkMission = [&] {
+        checkIds(mission);
+        const std::vector<const PedInstance *> targets = readTargets();
+        for (size_t i = 0; i < targets.size(); ++i) {
+            // Null if this ped was deleted: it must never be another one
+            if (targets[i] != oldTargets[i]) REQUIRE(targets[i] == nullptr);
+        }
+    };
+
+    const std::vector<std::string> originalFiles = exportFiles(mission, folder);
+    std::vector<State> states = { readState(mission) };
+    RandomEditor editor(session, static_cast<uint32_t>(test.missionId));
+    std::mt19937 random(static_cast<uint32_t>(test.missionId));
+    bool isTargetRenumbered = false;
+    for (int i = 0; commands.undoCount() < kNumEdits && i < 1000; ++i) {
+        const size_t count = commands.undoCount();
+        if (random() % 3 != 0) {
+            editor.place(test.factionId);
+        } else {
+            editor.edit();
+        }
+        INFO("Edit " << i << ": " << commands.getUndoDescription());
+        checkMission();
+        isTargetRenumbered = isTargetRenumbered || readParameters() != oldParameters;
+        if (commands.undoCount() == count) {
+            checkState(mission, states.back());
+            continue;
+        }
+        states.push_back(readState(mission));
+        // Go back a few steps, so that an object comes back in the middle of the others
+        const size_t numSteps = std::min<size_t>(random() % 5, commands.undoCount());
+        for (size_t step = 1; step <= numSteps; ++step) {
+            editor.scene().undo();
+            checkMission();
+            checkState(mission, states[states.size() - 1 - step]);
+        }
+        for (size_t step = numSteps; step-- > 0;) {
+            editor.scene().redo();
+            checkMission();
+            checkState(mission, states[states.size() - 1 - step]);
+        }
+    }
+    REQUIRE(commands.undoCount() == kNumEdits);
+    // Otherwise this test does not check much
+    CHECK(isTargetRenumbered == test.hasTarget);
+
+    for (size_t i = kNumEdits; i-- > 0;) {
+        INFO("Undo " << i << ": " << commands.getUndoDescription());
+        editor.scene().undo();
+        checkMission();
+        checkState(mission, states[i]);
+    }
+    CHECK((exportFiles(mission, folder) == originalFiles));
+    for (size_t i = 0; i < kNumEdits; ++i) editor.scene().redo();
+    checkState(mission, states.back());
 }
 
 TEST_CASE("The history forgets its oldest removals", "[editor][history][requires-data]") {
