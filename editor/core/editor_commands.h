@@ -385,30 +385,54 @@ public:
         uint8_t ipaAdrenaline{0x50};
         uint8_t ipaIntelligence{0x50};
         uint8_t ipaPerception{0x50};
+
+        bool operator==(const Attrs &) const = default;
     };
+
+    //! Values of Attrs::driverChoice. The Win32 editor gives other values above kExistingDriver.
+    static constexpr int kNoDriver = 0;
+    //! Creates a civilian
+    static constexpr int kNewDriver = 1;
+    //! The driver is Attrs::pDriver
+    static constexpr int kExistingDriver = 2;
 
     ModifyEntityAttributesCommand(rs_knl::Mission *pMission,
                                   rs_knl::ShootableMapObject *pObj,
                                   const Attrs &oldAttrs,
                                   const Attrs &newAttrs);
+    //! Returns false, without any change, if there is no room for the new driver or for the agent in its new faction
     bool execute() override;
     bool undo() override;
     std::string description() const override;
 
 private:
     void apply(const Attrs &attrs, bool isUndo);
+    //! Returns false, without any change, if there is no place for the agent in the new faction
+    bool reserveFactionSlot();
+    void setWeapons(rs_knl::PedInstance &ped, const std::vector<rs_knl::Weapon::WeaponType> &types);
+    bool isDriverChanged() const;
 
     rs_knl::Mission *pMission_;
     rs_knl::ShootableMapObject *pObj_;
+    //! The first picture of a static, which a change of direction replaces
+    uint16_t oldBaseAnim_{0};
+    //! The implants of an agent, which its new faction may replace
+    rs_knl::ModOwner oldMods_;
+    int oldCyberwareTier_{0};
     Attrs oldAttrs_;
     Attrs newAttrs_;
     rs_knl::PedInstance *pSpawnedDriver_{nullptr};
     //! Holds the created driver once undone
     PedRemoval spawnedDriverRemoval_;
     rs_knl::TilePoint oldDriverExitPos_;
+    //! Where the drivers were before the command
+    rs_knl::TilePoint oldDriverPosition_;
+    rs_knl::TilePoint newDriverPosition_;
     rs_knl::PedInstance *pPreviousDriver_{nullptr};
     std::vector<rs_knl::ScriptStep> oldDriverRoute_;
     std::vector<rs_knl::ScriptStep> newDriverPreviousRoute_;
+    //! The weapons that the ped does not have now, kept with their ammunition to give them back
+    std::vector<std::unique_ptr<rs_knl::WeaponInstance>> otherWeapons_;
     //! A change of faction gives another id to the agent
     PedNumbering numbering_;
 };

@@ -21,6 +21,7 @@
  */
 
 #include "editor_commands.h"
+#include "entity_placement.h"
 #include "rs-kernel/mgr/missionmanager.h"
 #include "rs-kernel/mgr/weaponmanager.h"
 #include "rs-kernel/model/leveldata.h"
@@ -713,7 +714,12 @@ ModifyEntityAttributesCommand::ModifyEntityAttributesCommand(
 
 bool ModifyEntityAttributesCommand::execute() {
     if (!pObj_) return false;
+    if (newAttrs_.driverChoice == kNewDriver && !newAttrs_.pDriver && pMission_ && dynamic_cast<rs_knl::Vehicle *>(pObj_) &&
+        !isRoomForPed(*pMission_)) {
+        return false;
+    }
     if (pMission_) numbering_.begin(*pMission_);
+    if (!reserveFactionSlot()) return false;
     apply(newAttrs_, false);
     if (pMission_) numbering_.end(*pMission_);
     return true;
@@ -724,6 +730,47 @@ bool ModifyEntityAttributesCommand::undo() {
     if (pMission_) numbering_.revert(*pMission_);
     apply(oldAttrs_, true);
     return true;
+}
+
+bool ModifyEntityAttributesCommand::reserveFactionSlot() {
+    auto *pPed = dynamic_cast<rs_knl::PedInstance *>(pObj_);
+    if (!pMission_ || !pPed || pPed->type() != rs_knl::PedInstance::kPedTypeAgent || pPed->isOurAgent()) return true;
+
+    const int factionId = newAttrs_.factionId;
+    if (factionId < 1 || factionId > 7 || factionId == pPed->factionId() || pPed->id() / 8 == factionId) return true;
+    return pMission_->allocateFactionSlot(factionId, pPed) >= 0;
+}
+
+void ModifyEntityAttributesCommand::setWeapons(rs_knl::PedInstance &ped, const std::vector<rs_knl::Weapon::WeaponType> &types) {
+    auto isSameType = [](const auto &pWeapon, rs_knl::Weapon::WeaponType type) { return pWeapon->type() == type; };
+    std::vector<rs_knl::WeaponInstance *> current;
+    for (size_t i = 0; i < ped.numWeapons(); ++i) current.push_back(ped.weapon(i));
+    if (std::equal(current.begin(), current.end(), types.begin(), types.end(), isSameType)) return;
+
+    std::vector<std::unique_ptr<rs_knl::WeaponInstance>> available = std::move(otherWeapons_);
+    otherWeapons_.clear();
+    while (ped.numWeapons() > 0) available.emplace_back(ped.removeWeaponAtIndex(0));
+
+    for (const rs_knl::Weapon::WeaponType type : types) {
+        const auto it = std::find_if(available.begin(), available.end(),
+                                     [&](const auto &pWeapon) { return isSameType(pWeapon, type); });
+        std::unique_ptr<rs_knl::WeaponInstance> pWeapon;
+        if (it != available.end()) {
+            pWeapon = std::move(*it);
+            available.erase(it);
+        } else if (rs_knl::Weapon *pClass = g_weaponMgr.getWeapon(type)) {
+            pWeapon.reset(rs_knl::WeaponInstance::createInstance(pClass));
+        }
+        // The ped ignores the weapons that it can not hold
+        if (!pWeapon || ped.numWeapons() >= rs_knl::WeaponHolder::kMaxHoldedWeapons) continue;
+        pWeapon->setOwner(&ped);
+        ped.addWeapon(pWeapon.release());
+    }
+    otherWeapons_ = std::move(available);
+}
+
+bool ModifyEntityAttributesCommand::isDriverChanged() const {
+    return newAttrs_.pDriver != oldAttrs_.pDriver || newAttrs_.driverChoice == kNewDriver;
 }
 
 void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
@@ -752,8 +799,15 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
                 }
             }
             pPed->setFactionId(attrs.factionId);
-            if (pMission_ && pMission_->isHeaderControlledEnemyAgent(pPed)) {
-                pPed->applyCyberwareTier(pMission_->techLevel());
+            if (isUndo) {
+                static_cast<rs_knl::ModOwner &>(*pPed) = oldMods_;
+                pPed->setCyberwareTier(oldCyberwareTier_);
+            } else {
+                oldMods_ = *pPed;
+                oldCyberwareTier_ = pPed->cyberwareTier();
+                if (pMission_ && pMission_->isHeaderControlledEnemyAgent(pPed)) {
+                    pPed->applyCyberwareTier(pMission_->techLevel());
+                }
             }
         }
 
@@ -772,20 +826,7 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
 
         // Sync static weapons for non-agent NPCs (Guards, Police, Criminals, Civilians)
         if (pPed->type() != rs_knl::PedInstance::kPedTypeAgent) {
-            while (pPed->numWeapons() > 0) {
-                rs_knl::WeaponInstance *w = pPed->removeWeaponAtIndex(0);
-                delete w;
-            }
-            for (auto wt : attrs.weapons) {
-                rs_knl::Weapon *pDef = g_weaponMgr.getWeapon(wt);
-                if (pDef) {
-                    rs_knl::WeaponInstance *wi = rs_knl::WeaponInstance::createInstance(pDef);
-                    if (wi) {
-                        wi->setOwner(pPed);
-                        pPed->addWeapon(wi);
-                    }
-                }
-            }
+            setWeapons(*pPed, attrs.weapons);
         }
     } else if (auto *pVeh = dynamic_cast<rs_knl::Vehicle*>(pObj_)) {
         pVeh->setHealth(attrs.health);
@@ -796,9 +837,10 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
             pVeh->playAnimation(pVeh->regularAnimation());
         }
 
-        if (pVeh->isCar() || pVeh->getType() == rs_knl::Vehicle::kVehicleTypeTrainHead) {
+        if (isDriverChanged() && (pVeh->isCar() || pVeh->getType() == rs_knl::Vehicle::kVehicleTypeTrainHead)) {
             auto findExitPos = [&]() -> rs_knl::TilePoint {
-                rs_knl::TilePoint exitPos(pVeh->tileX() + 1, pVeh->tileY(), pVeh->tileZ(), 128, 128, 0);
+                // Without a free tile around the vehicle, the driver stays where it is
+                rs_knl::TilePoint exitPos = pVeh->position();
                 static const int dirs[8][2] = {
                     { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 },
                     { 1, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 }
@@ -817,8 +859,10 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
             if (!isUndo) {
                 rs_knl::PedInstance *oldDriver = pVeh->getDriver();
                 pPreviousDriver_ = oldDriver;
+                oldDriverRoute_.clear();
                 if (oldDriver) {
                     oldDriverRoute_ = oldDriver->scriptSteps();
+                    oldDriverPosition_ = oldDriver->position();
                 }
 
                 if (attrs.pDriver == nullptr && attrs.driverChoice != 1) {
@@ -844,6 +888,8 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
                     }
                     if (pSpawnedDriver_) {
                         pVeh->setDriver(pSpawnedDriver_, true);
+                        // The undo put it on the street before removing it
+                        pSpawnedDriver_->setPosition(pVeh->position());
                         if (!oldDriverRoute_.empty() && pSpawnedDriver_->scriptSteps().empty()) {
                             pSpawnedDriver_->setScriptSteps(oldDriverRoute_);
                             rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, pSpawnedDriver_);
@@ -858,6 +904,7 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
                     }
                     if (attrs.pDriver) {
                         newDriverPreviousRoute_ = attrs.pDriver->scriptSteps();
+                        newDriverPosition_ = attrs.pDriver->position();
                         pVeh->setDriver(attrs.pDriver, true);
                         attrs.pDriver->setPosition(pVeh->position());
                         if (!oldDriverRoute_.empty() && newDriverPreviousRoute_.empty()) {
@@ -878,24 +925,26 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
                 }
                 if (attrs.pDriver) {
                     pVeh->setDriver(attrs.pDriver, true);
-                    attrs.pDriver->setPosition(pVeh->position());
+                    attrs.pDriver->setPosition(attrs.pDriver == pPreviousDriver_ ? oldDriverPosition_ : pVeh->position());
                     attrs.pDriver->setScriptSteps(oldDriverRoute_);
                     rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, attrs.pDriver);
                 } else {
                     pVeh->setDriver(nullptr);
-                    if (newAttrs_.pDriver && newAttrs_.pDriver != pSpawnedDriver_) {
-                        newAttrs_.pDriver->setPosition(oldDriverExitPos_);
-                    }
                     if (pPreviousDriver_) {
                         pPreviousDriver_->setScriptSteps(oldDriverRoute_);
                         rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, pPreviousDriver_);
                     }
                 }
+                if (newAttrs_.pDriver && newAttrs_.pDriver != pPreviousDriver_) {
+                    newAttrs_.pDriver->setPosition(newDriverPosition_);
+                }
             }
         }
     } else if (auto *pStatic = dynamic_cast<rs_knl::Static*>(pObj_)) {
+        if (!isUndo) oldBaseAnim_ = pStatic->baseAnim();
         pStatic->setHealth(attrs.health);
         pStatic->setOrientation(attrs.direction);
+        if (isUndo) pStatic->setBaseAnim(oldBaseAnim_);
     }
 }
 
