@@ -256,6 +256,32 @@ bool SpriteRasterizer::getAnimFrameBounds(uint16_t animId, int frameId,
     return found;
 }
 
+Bitmap SpriteRasterizer::createThumbnail(uint16_t animId, int frameId, int w, int h) const {
+    constexpr int kMargin = 8;
+    Bitmap thumbnail(w, h, 0);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const bool check = ((x / 8) + (y / 8)) % 2 == 0;
+            thumbnail.pixels[static_cast<size_t>(y * w + x)] = check ? 0xFF181C18 : 0xFF202620;
+        }
+    }
+
+    int minX = 0, minY = 0, maxX = 0, maxY = 0;
+    if (!getAnimFrameBounds(animId, frameId, minX, minY, maxX, maxY)) {
+        drawAnimFrame(thumbnail.pixels.data(), w, h, animId, frameId, w / 2, h - kMargin, 1.0f);
+        return thumbnail;
+    }
+    const float spriteW = static_cast<float>(maxX - minX);
+    const float spriteH = static_cast<float>(maxY - minY);
+    const float maxW = static_cast<float>(w - kMargin);
+    const float maxH = static_cast<float>(h - kMargin);
+    const float scale = (spriteW > maxW || spriteH > maxH) ? std::min(maxW / spriteW, maxH / spriteH) : 1.0f;
+    const int anchorX = static_cast<int>(w / 2.0f - ((minX + maxX) / 2.0f) * scale);
+    const int anchorY = static_cast<int>(h / 2.0f - ((minY + maxY) / 2.0f) * scale);
+    drawAnimFrame(thumbnail.pixels.data(), w, h, animId, frameId, anchorX, anchorY, scale);
+    return thumbnail;
+}
+
 bool SpriteRasterizer::loadMenuSprites(bool forceReload) {
     if (forceReload) {
         isLogosLoaded_ = false;

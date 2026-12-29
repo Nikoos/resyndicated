@@ -31,6 +31,7 @@
 #include <vector>
 #include <functional>
 
+#include "entity_templates.h"
 #include "map_viewport.h"
 #include "tile_rasterizer.h"
 #include "rs-kernel/model/ped.h"
@@ -103,13 +104,6 @@ public:
     void refreshWeaponIcons();
     void cleanupWeaponIcons();
     HBITMAP getWeaponIcon(int index) const;
-
-    enum class EntityKind {
-        Actor,
-        Vehicle,
-        Static,
-        Weapon
-    };
 
     struct EntityItem {
         std::string name;

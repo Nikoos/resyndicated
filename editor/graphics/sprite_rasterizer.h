@@ -76,6 +76,9 @@ public:
     bool getAnimFrameBounds(uint16_t animId, int frameId,
                             int &minX, int &minY, int &maxX, int &maxY) const;
 
+    //! Draws an animation frame in the middle of a small image, reduced if it is too big
+    Bitmap createThumbnail(uint16_t animId, int frameId, int w, int h) const;
+
     //! Menu sprites (mspr-0) and weapon icon rendering
     bool loadMenuSprites(bool forceReload = false);
     bool hasMenuSprites() const { return !menuSprites_.empty(); }

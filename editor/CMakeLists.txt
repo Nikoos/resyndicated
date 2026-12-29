@@ -27,6 +27,8 @@ add_library(rs_editor_core STATIC
     core/editor_commands.h
     core/entity_removal.cpp
     core/entity_removal.h
+    core/entity_templates.cpp
+    core/entity_templates.h
     core/file_transaction.cpp
     core/file_transaction.h
     core/editor_config.cpp

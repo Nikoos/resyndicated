@@ -93,137 +93,25 @@ static const wchar_t* kSearchResultsClassName = L"ReSyndicatedSearchResultsClass
 static const wchar_t* kInspectPaneClassName = L"ReSyndicatedInspectPaneClass";
 static const wchar_t* kEntityPreviewClassName = L"ReSyndicatedEntityPreviewClass";
 
-using EntityKind = WinArtPanel::EntityKind;
 using EntityItem = WinArtPanel::EntityItem;
 
-static std::vector<EntityItem> s_actorItems = {
-    { "Civilian (Male)",   L"Civ (M)",     rs_knl::PedInstance::kPedTypeCivilian, 1330, 1330, 2,  EntityKind::Actor },
-    { "Civilian (Female)", L"Civ (F)",     rs_knl::PedInstance::kPedTypeCivilian, 626,  626,  2,  EntityKind::Actor },
-    { "Civilian (Punk)",   L"Civ (Punk)",  rs_knl::PedInstance::kPedTypeCivilian, 1123, 1123, 2,  EntityKind::Actor },
-    { "Civilian (Suit)",   L"Civ (Suit)",  rs_knl::PedInstance::kPedTypeCivilian, 1537, 1537, 2,  EntityKind::Actor },
-    { "Criminal (Punk)",   L"Cri (Punk)",  rs_knl::PedInstance::kPedTypeCriminal, 1123, 1123, 4,  EntityKind::Actor },
-    { "Criminal (Merc)",   L"Cri (Merc)",  rs_knl::PedInstance::kPedTypeCriminal, 1330, 1330, 4,  EntityKind::Actor },
-    { "Platform Guard",    L"Guard",       rs_knl::PedInstance::kPedTypeGuard,    1744, 1744, 8,  EntityKind::Actor },
-    { "Police Officer",    L"Police",      rs_knl::PedInstance::kPedTypePolice,   833,  833,  6,  EntityKind::Actor },
-    { "Agent",             L"Agent",       rs_knl::PedInstance::kPedTypeAgent,    1,    1,    16, EntityKind::Actor }
-};
+//! Copies the shared templates, to add what this panel needs to draw them
+static std::vector<EntityItem> createItems(EntityKind kind) {
+    std::vector<EntityItem> items;
+    for (const EntityTemplate &t : entityTemplates(kind)) {
+        const std::string label = t.shortLabel;
+        items.push_back({ t.name, std::wstring(label.begin(), label.end()), t.typeId, t.baseAnim, t.baseAnim, t.defaultHealth, kind });
+    }
+    return items;
+}
 
-static std::vector<EntityItem> s_vehicleItems = {
-    { "Regular Car",               L"Car",        rs_knl::Vehicle::kVehicleTypeRegularCar,   446, 446, 30,  EntityKind::Vehicle },
-    { "Armored Car",               L"Armored",    rs_knl::Vehicle::kVehicleTypeSmallArmored, 534, 534, 10,  EntityKind::Vehicle },
-    { "Large Armored",             L"Lg Armor",   rs_knl::Vehicle::kVehicleTypeLargeArmored, 400, 400, 600, EntityKind::Vehicle },
-    { "Police Car",                L"Police",     rs_knl::Vehicle::kVehicleTypePolice,       470, 470, 120, EntityKind::Vehicle },
-    { "Firetruck",                 L"Fire",       rs_knl::Vehicle::kVehicleTypeFireFighter,  518, 518, 40,  EntityKind::Vehicle },
-    { "Ambulance",                 L"Ambulance",  rs_knl::Vehicle::kVehicleTypeMedics,       494, 494, 115, EntityKind::Vehicle },
-    { "Train Engine",              L"Train H",    rs_knl::Vehicle::kVehicleTypeTrainHead,    416, 416, 100, EntityKind::Vehicle },
-    { "Train Carriage (Windows)",  L"Train B",    rs_knl::Vehicle::kVehicleTypeTrainBody,    428, 428, 80,  EntityKind::Vehicle },
-    { "Train Carriage (Door)",     L"Train Door", rs_knl::Vehicle::kVehicleTypeTrainBody,    434, 434, 80,  EntityKind::Vehicle },
-    { "Train Carriage (Raised Roof)", L"Train Vent", rs_knl::Vehicle::kVehicleTypeTrainBody, 440, 440, 80, EntityKind::Vehicle },
-    { "Train (Full Group)",        L"Train Grp",  0xFE,                                      416, 416, 100, EntityKind::Vehicle }
-};
-
-static std::vector<EntityItem> s_staticItems = {
-    { "Sliding Door (Metal)",      L"Door Met", 0x0C, 1077, 1077, 500, EntityKind::Static },
-    { "Sliding Door (Glass)",      L"Door Gls", 0x0C, 1085, 1085, 200, EntityKind::Static },
-    { "Sliding Door (Security)",   L"Door Sec", 0x0C, 1093, 1093, 800, EntityKind::Static },
-    { "Sliding Door (Reinforced)", L"Door Rnf", 0x0C, 1101, 1101, 1000, EntityKind::Static },
-    { "Sliding Door (Hazard)",     L"Door Haz", 0x0C, 1109, 1109, 1200, EntityKind::Static },
-    { "Large Gate Door",           L"Gate",     0x26, 395,  395,  2000, EntityKind::Static },
-    { "Window (Closed)",           L"Win Cls",  0x13, 550,  550,  50, EntityKind::Static },
-    { "Window (Open)",             L"Win Opn",  0x12, 552,  552,  50, EntityKind::Static },
-    { "Window (Damaged)",          L"Win Dmg",  0x15, 556,  556,  50, EntityKind::Static },
-    { "Window (Animated)",         L"Win Anim", 0x20, 1959, 1959, 50, EntityKind::Static },
-    { "Tree (Conifer)",            L"Tree Con", 0x16, 233,  233,  100, EntityKind::Static },
-    { "Tree (Deciduous)",          L"Tree Dec", 0x16, 230,  230,  100, EntityKind::Static },
-    { "Tree (Palm)",               L"Tree Plm", 0x16, 558,  558,  100, EntityKind::Static },
-    { "Plant / Bush",              L"Plant",    0x16, 227,  227,  50, EntityKind::Static },
-    { "Phone Booth",               L"Booth",    0x01, 618,  618,  100, EntityKind::Static },
-    { "Traffic Light",             L"Light",    0x05, 1040, 1040, 100, EntityKind::Static },
-    { "Mailbox",                   L"Mailbox",  0x19, 561,  561,  50, EntityKind::Static },
-    { "Trash Bin",                 L"Trash",    0x1A, 562,  562,  50, EntityKind::Static },
-    // Wall Advertisements (0x1F)
-    { "Billboard (Bullfrog)",      L"Ad Frog",  0x1F, 572,  572,  50, EntityKind::Static },
-    { "Billboard (Corporate)",     L"Ad Corp",  0x1F, 574,  574,  50, EntityKind::Static },
-    { "Poster (Woman A)",          L"Post A",   0x1F, 570,  570,  50, EntityKind::Static },
-    { "Poster (Woman B)",          L"Post B",   0x1F, 571,  571,  50, EntityKind::Static },
-    // Neon Signs (0x0A) - 16 varieties
-    { "Neon Sign 1",               L"Neon 1",   0x0A, 1045, 1045, 50, EntityKind::Static },
-    { "Neon Sign 2",               L"Neon 2",   0x0A, 1047, 1047, 50, EntityKind::Static },
-    { "Neon Sign 3",               L"Neon 3",   0x0A, 1049, 1049, 50, EntityKind::Static },
-    { "Neon Sign 4",               L"Neon 4",   0x0A, 1051, 1051, 50, EntityKind::Static },
-    { "Neon Sign 5",               L"Neon 5",   0x0A, 1053, 1053, 50, EntityKind::Static },
-    { "Neon Sign 6",               L"Neon 6",   0x0A, 1055, 1055, 50, EntityKind::Static },
-    { "Neon Sign 7",               L"Neon 7",   0x0A, 1057, 1057, 50, EntityKind::Static },
-    { "Neon Sign 8",               L"Neon 8",   0x0A, 1059, 1059, 50, EntityKind::Static },
-    { "Neon Sign 9",               L"Neon 9",   0x0A, 1061, 1061, 50, EntityKind::Static },
-    { "Neon Sign 10",              L"Neon 10",  0x0A, 1063, 1063, 50, EntityKind::Static },
-    { "Neon Sign 11",              L"Neon 11",  0x0A, 1065, 1065, 50, EntityKind::Static },
-    { "Neon Sign 12",              L"Neon 12",  0x0A, 1067, 1067, 50, EntityKind::Static },
-    { "Neon Sign 13",              L"Neon 13",  0x0A, 1069, 1069, 50, EntityKind::Static },
-    { "Neon Sign 14",              L"Neon 14",  0x0A, 1071, 1071, 50, EntityKind::Static },
-    { "Neon Sign 15",              L"Neon 15",  0x0A, 1073, 1073, 50, EntityKind::Static },
-    { "Neon Sign 16",              L"Neon 16",  0x0A, 1075, 1075, 50, EntityKind::Static }
-};
-
-static std::vector<EntityItem> s_weaponItems = {
-    { "Pistol",             L"Pistol",   rs_knl::Weapon::Pistol,       368, 368, 1, EntityKind::Weapon },
-    { "Shotgun",            L"Shotgun",  rs_knl::Weapon::Shotgun,      370, 370, 1, EntityKind::Weapon },
-    { "Uzi",                L"Uzi",      rs_knl::Weapon::Uzi,          371, 371, 1, EntityKind::Weapon },
-    { "Minigun",            L"Minigun",  rs_knl::Weapon::Minigun,      372, 372, 1, EntityKind::Weapon },
-    { "Laser Gun",          L"Laser",    rs_knl::Weapon::Laser,        373, 373, 1, EntityKind::Weapon },
-    { "Flamer",             L"Flamer",   rs_knl::Weapon::Flamer,       374, 374, 1, EntityKind::Weapon },
-    { "Long Range Sniper",  L"Sniper",   rs_knl::Weapon::LongRange,    375, 375, 1, EntityKind::Weapon },
-    { "Gauss Gun",          L"Gauss",    rs_knl::Weapon::GaussGun,     369, 369, 1, EntityKind::Weapon },
-    { "Scanner",            L"Scanner",  rs_knl::Weapon::Scanner,      376, 376, 1, EntityKind::Weapon },
-    { "Medikit",            L"Medikit",  rs_knl::Weapon::MediKit,      377, 377, 1, EntityKind::Weapon },
-    { "Time Bomb",          L"Bomb",     rs_knl::Weapon::TimeBomb,     378, 378, 1, EntityKind::Weapon },
-    { "Access Card",        L"Card",     rs_knl::Weapon::AccessCard,   379, 379, 1, EntityKind::Weapon },
-    { "Energy Shield",      L"Shield",   rs_knl::Weapon::EnergyShield, 381, 381, 1, EntityKind::Weapon },
-    { "Persuadertron",      L"Persuader",rs_knl::Weapon::Persuadatron, 367, 367, 1, EntityKind::Weapon },
-    { "Air Raid Com (AR)",  L"Air Raid", rs_knl::Weapon::AirStrike,    378, 378, 1, EntityKind::Weapon },
-    { "Clone Shield (AR)",  L"Clone Sh", rs_knl::Weapon::CloneShield,  381, 381, 1, EntityKind::Weapon }
-};
+static std::vector<EntityItem> s_actorItems = createItems(EntityKind::Actor);
+static std::vector<EntityItem> s_vehicleItems = createItems(EntityKind::Vehicle);
+static std::vector<EntityItem> s_staticItems = createItems(EntityKind::Static);
+static std::vector<EntityItem> s_weaponItems = createItems(EntityKind::Weapon);
 
 static HBITMAP createEntityThumbnail(uint16_t animId, int frameId, int w, int h) {
-    BITMAPINFO bmi = {};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h;
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    HDC hdcScreen = GetDC(nullptr);
-    uint32_t *pBits = nullptr;
-    HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&pBits), nullptr, 0);
-    ReleaseDC(nullptr, hdcScreen);
-
-    if (hBmp && pBits) {
-        for (int i = 0; i < w * h; ++i) {
-            int x = i % w;
-            int y = i / w;
-            bool check = ((x / 8) + (y / 8)) % 2 == 0;
-            pBits[i] = check ? 0xFF181C18 : 0xFF202620;
-        }
-
-        int minX = 0, minY = 0, maxX = 0, maxY = 0;
-        if (SpriteRasterizer::instance().getAnimFrameBounds(animId, frameId, minX, minY, maxX, maxY)) {
-            float sprW = static_cast<float>(maxX - minX);
-            float sprH = static_cast<float>(maxY - minY);
-            float scale = 1.0f;
-            float maxW = static_cast<float>(w - 8);
-            float maxH = static_cast<float>(h - 8);
-            if (sprW > maxW || sprH > maxH) {
-                scale = std::min(maxW / sprW, maxH / sprH);
-            }
-            int anchorX = static_cast<int>(w / 2.0f - ((minX + maxX) / 2.0f) * scale);
-            int anchorY = static_cast<int>(h / 2.0f - ((minY + maxY) / 2.0f) * scale);
-            SpriteRasterizer::instance().drawAnimFrame(pBits, w, h, animId, frameId, anchorX, anchorY, scale);
-        } else {
-            SpriteRasterizer::instance().drawAnimFrame(pBits, w, h, animId, frameId, w / 2, h - 8, 1.0f);
-        }
-    }
-    return hBmp;
+    return createGdiBitmap(SpriteRasterizer::instance().createThumbnail(animId, frameId, w, h));
 }
 
 WinArtPanel::WinArtPanel() {
@@ -2781,22 +2669,6 @@ void WinArtPanel::populateFactionCombo(bool isPlayerAgent, int factionId) {
         ComboBox_SetCurSel(hInspectComboFaction_, fSel);
         EnableWindow(hInspectComboFaction_, TRUE);
     }
-}
-
-static bool isFixedDirectionStatic(uint8_t subType, uint16_t baseAnim) {
-    if (subType == 0x1F) {
-        // Wall ads: Billboards (572, 573, 574, 575) have 2 orientations. Posters (570, 571) are fixed.
-        return (baseAnim < 572 || baseAnim > 575);
-    }
-    // Doors (0x0C..0x0F), Windows (0x12, 0x13, 0x15), Gate (0x26) have 2 orientations
-    if ((subType >= 0x0C && subType <= 0x0F) ||
-        subType == 0x12 || subType == 0x13 || subType == 0x15 ||
-        subType == 0x26) {
-        return false;
-    }
-    // All other statics (phone booth 0x01, semaphores 0x05..0x08, neon signs 0x0A,
-    // trees 0x16, mailbox 0x19, trash bin 0x1A, anim window 0x20) are fixed direction.
-    return true;
 }
 
 static bool isFixedDirectionStatic(const rs_knl::Static *pStatic) {
