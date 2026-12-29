@@ -63,7 +63,7 @@ std::string PaintTileCommand::description() const {
     return std::format("Paint tile at ({}, {}, {}) to {}", tx_, ty_, tz_, newTile_);
 }
 
-// --- BoxFillTilesCommand ---
+// --- PaintStrokeCommand ---
 
 BoxFillTilesCommand::BoxFillTilesCommand(rs_knl::Map *pMap, int x1, int y1, int x2, int y2, int tz, uint8_t newTile)
     : pMap_(pMap),
@@ -156,6 +156,14 @@ SpawnPedCommand::SpawnPedCommand(rs_knl::Mission *pMission, rs_knl::PedInstance:
 
 bool SpawnPedCommand::execute() {
     if (!pMission_) return false;
+    if (removal_.holdsObject()) {
+        // Redo: put the same ped back, the next commands may refer to it
+        removal_.restore(*pMission_);
+        if (isOurAgent_ && squadSlot_ >= 0 && squadSlot_ < 4) {
+            pMission_->setSquadSpawnPoint(squadSlot_, pos_, orientation_);
+        }
+        return true;
+    }
     if (isOurAgent_ && squadSlot_ >= 0 && squadSlot_ < 4) {
         pSpawnedPed_ = pMission_->spawnPlayerAgent(squadSlot_, pos_, orientation_);
     } else {
@@ -190,12 +198,11 @@ bool SpawnPedCommand::execute() {
 
 bool SpawnPedCommand::undo() {
     if (!pMission_ || !pSpawnedPed_) return false;
+    if (!removal_.remove(*pMission_, pSpawnedPed_)) return false;
     if (isOurAgent_ && squadSlot_ >= 0 && squadSlot_ < 4) {
         pMission_->setSquadSpawnPoint(squadSlot_, rs_knl::TilePoint(-1, -1, 0), 0);
     }
-    bool res = pMission_->removePed(pSpawnedPed_);
-    pSpawnedPed_ = nullptr;
-    return res;
+    return true;
 }
 
 std::string SpawnPedCommand::description() const {
@@ -210,54 +217,31 @@ std::string SpawnPedCommand::description() const {
 DeletePedCommand::DeletePedCommand(rs_knl::Mission *pMission, rs_knl::PedInstance *pPed)
     : pMission_(pMission), pPedRef_(pPed) {
     if (pPed) {
-        type_ = pPed->type();
         isOurAgent_ = pPed->isOurAgent();
         squadSlot_ = pPed->id();
         pos_ = rs_knl::TilePoint(pPed->tileX(), pPed->tileY(), pPed->tileZ());
-        orientation_ = static_cast<uint8_t>(pPed->direction());
-        health_ = pPed->health();
-        baseAnim_ = pPed->baseAnim();
-        scriptSteps_ = pPed->scriptSteps();
-        for (size_t i = 0; i < pPed->numWeapons(); ++i) {
-            rs_knl::WeaponInstance *w = pPed->weapon(i);
-            if (w) {
-                weapons_.push_back(w->type());
-            }
+        if (pMission && isOurAgent_ && squadSlot_ < 4) {
+            spawnPoint_ = pMission->getSquadSpawnPoint(squadSlot_);
+            spawnOrientation_ = pMission->getSquadSpawnOrientation(squadSlot_);
         }
     }
 }
 
 bool DeletePedCommand::execute() {
-    if (!pMission_ || !pPedRef_) return false;
+    if (!pMission_ || !removal_.remove(*pMission_, pPedRef_)) return false;
     if (isOurAgent_ && squadSlot_ < 4) {
         pMission_->setSquadSpawnPoint(squadSlot_, rs_knl::TilePoint(-1, -1, 0), 0);
     }
-    return pMission_->removePed(pPedRef_);
+    return true;
 }
 
 bool DeletePedCommand::undo() {
-    if (!pMission_) return false;
-    if (isOurAgent_) {
-        pPedRef_ = pMission_->spawnPlayerAgent(squadSlot_, pos_, orientation_);
-    } else {
-        pPedRef_ = pMission_->spawnPed(type_, pos_, orientation_, baseAnim_);
+    if (!pMission_ || !removal_.holdsObject()) return false;
+    if (isOurAgent_ && squadSlot_ < 4) {
+        // Before the agent is back in the squad, because it moves him
+        pMission_->setSquadSpawnPoint(squadSlot_, spawnPoint_, spawnOrientation_);
     }
-    if (!pPedRef_) return false;
-    pPedRef_->setHealth(health_);
-    pPedRef_->setScriptSteps(scriptSteps_);
-    rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, pPedRef_);
-    for (auto wType : weapons_) {
-        rs_knl::Weapon *pDef = g_weaponMgr.getWeapon(wType);
-        if (pDef) {
-            rs_knl::WeaponInstance *wi = rs_knl::WeaponInstance::createInstance(pDef);
-            if (wi) {
-                wi->setMap(pMission_->map());
-                pPedRef_->addWeapon(wi);
-                wi->setOwner(pPedRef_);
-            }
-        }
-    }
-    return true;
+    return removal_.restore(*pMission_);
 }
 
 std::string DeletePedCommand::description() const {
@@ -272,6 +256,11 @@ std::string DeletePedCommand::description() const {
 MoveEntityCommand::MoveEntityCommand(rs_knl::MapObject *pObj, const rs_knl::TilePoint &oldPos, const rs_knl::TilePoint &newPos, rs_knl::Mission *pMission)
     : pObj_(pObj), oldPos_(oldPos), newPos_(newPos), pMission_(pMission) {}
 
+rs_knl::PedInstance *MoveEntityCommand::pedWithRoute() const {
+    if (auto *pVeh = dynamic_cast<rs_knl::Vehicle*>(pObj_)) return pVeh->getDriver();
+    return dynamic_cast<rs_knl::PedInstance*>(pObj_);
+}
+
 bool MoveEntityCommand::execute() {
     if (!pObj_) return false;
     pObj_->setPosition(newPos_.tx, newPos_.ty, newPos_.tz, newPos_.ox, newPos_.oy, newPos_.oz);
@@ -280,21 +269,15 @@ bool MoveEntityCommand::execute() {
             if (pPed->isOurAgent() && pPed->id() < 4) {
                 pMission_->setSquadSpawnPoint(pPed->id(), newPos_, static_cast<uint8_t>(pPed->direction()));
             }
-            if (!pPed->scriptSteps().empty()) {
-                auto steps = pPed->scriptSteps();
+        }
+        if (rs_knl::PedInstance *pPed = pedWithRoute()) {
+            pPed->setPosition(newPos_);
+            oldSteps_ = pPed->scriptSteps();
+            if (!oldSteps_.empty()) {
+                auto steps = oldSteps_;
                 steps[0].targetPos = newPos_;
                 pPed->setScriptSteps(steps);
                 rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, pPed);
-            }
-        } else if (auto *pVeh = dynamic_cast<rs_knl::Vehicle*>(pObj_)) {
-            if (auto *pDriver = pVeh->getDriver()) {
-                pDriver->setPosition(newPos_);
-                if (!pDriver->scriptSteps().empty()) {
-                    auto steps = pDriver->scriptSteps();
-                    steps[0].targetPos = newPos_;
-                    pDriver->setScriptSteps(steps);
-                    rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, pDriver);
-                }
             }
         }
     }
@@ -309,21 +292,12 @@ bool MoveEntityCommand::undo() {
             if (pPed->isOurAgent() && pPed->id() < 4) {
                 pMission_->setSquadSpawnPoint(pPed->id(), oldPos_, static_cast<uint8_t>(pPed->direction()));
             }
-            if (!pPed->scriptSteps().empty()) {
-                auto steps = pPed->scriptSteps();
-                steps[0].targetPos = oldPos_;
-                pPed->setScriptSteps(steps);
+        }
+        if (rs_knl::PedInstance *pPed = pedWithRoute()) {
+            pPed->setPosition(oldPos_);
+            if (!oldSteps_.empty()) {
+                pPed->setScriptSteps(oldSteps_);
                 rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, pPed);
-            }
-        } else if (auto *pVeh = dynamic_cast<rs_knl::Vehicle*>(pObj_)) {
-            if (auto *pDriver = pVeh->getDriver()) {
-                pDriver->setPosition(oldPos_);
-                if (!pDriver->scriptSteps().empty()) {
-                    auto steps = pDriver->scriptSteps();
-                    steps[0].targetPos = oldPos_;
-                    pDriver->setScriptSteps(steps);
-                    rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, pDriver);
-                }
             }
         }
     }
@@ -350,6 +324,15 @@ SpawnVehicleCommand::SpawnVehicleCommand(rs_knl::Mission *pMission, uint8_t type
 
 bool SpawnVehicleCommand::execute() {
     if (!pMission_) return false;
+    if (!vehicleRemovals_.empty()) {
+        // Redo: put the same objects back, the next commands may refer to them
+        for (auto it = vehicleRemovals_.rbegin(); it != vehicleRemovals_.rend(); ++it) {
+            it->restore(*pMission_);
+        }
+        vehicleRemovals_.clear();
+        driverRemoval_.restore(*pMission_);
+        return true;
+    }
     size_t countBefore = pMission_->numVehicles();
     pSpawnedVehicle_ = pMission_->spawnVehicle(type_, pos_, orientation_, baseAnim_);
     if (!pSpawnedVehicle_) return false;
@@ -387,19 +370,20 @@ bool SpawnVehicleCommand::execute() {
 }
 
 bool SpawnVehicleCommand::undo() {
-    if (!pMission_) return false;
+    if (!pMission_ || !pSpawnedVehicle_) return false;
     if (pSpawnedDriver_) {
-        pMission_->removePed(pSpawnedDriver_);
-        pSpawnedDriver_ = nullptr;
+        // First, so that he is put back in his vehicle on redo
+        driverRemoval_.remove(*pMission_, pSpawnedDriver_);
     }
     bool res = true;
     for (auto it = spawnedVehicles_.rbegin(); it != spawnedVehicles_.rend(); ++it) {
-        if (*it) {
-            if (!pMission_->removeVehicle(*it)) res = false;
+        VehicleRemoval removal;
+        if (removal.remove(*pMission_, *it)) {
+            vehicleRemovals_.push_back(std::move(removal));
+        } else {
+            res = false;
         }
     }
-    spawnedVehicles_.clear();
-    pSpawnedVehicle_ = nullptr;
     return res;
 }
 
@@ -415,11 +399,7 @@ std::string SpawnVehicleCommand::description() const {
 DeleteVehicleCommand::DeleteVehicleCommand(rs_knl::Mission *pMission, rs_knl::Vehicle *pVehicle)
     : pMission_(pMission), pVehicleRef_(pVehicle) {
     if (pVehicle) {
-        type_ = pVehicle->getType();
         pos_ = rs_knl::TilePoint(pVehicle->tileX(), pVehicle->tileY(), pVehicle->tileZ());
-        orientation_ = static_cast<uint8_t>(pVehicle->direction());
-        health_ = pVehicle->health();
-        baseAnim_ = pVehicle->getDrawAnimation();
         origDriver_ = pVehicle->getDriver();
     }
 }
@@ -444,7 +424,6 @@ bool DeleteVehicleCommand::execute() {
         affectedPedRoutes_.push_back({ origDriver_, origDriver_->scriptSteps() });
         origDriver_->clearScriptSteps();
         rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, origDriver_);
-        pVehicleRef_->setDriver(nullptr);
     }
 
     // 2. Handle all pedestrians with route steps dependent on this vehicle (UseVehicle -> LeaveVehicle)
@@ -515,37 +494,11 @@ bool DeleteVehicleCommand::execute() {
         }
     }
 
-    return pMission_->removeVehicle(pVehicleRef_);
+    return removal_.remove(*pMission_, pVehicleRef_);
 }
 
 bool DeleteVehicleCommand::undo() {
-    if (!pMission_) return false;
-    pVehicleRef_ = pMission_->spawnVehicle(type_, pos_, orientation_, baseAnim_);
-    if (!pVehicleRef_) return false;
-
-    pVehicleRef_->setHealth(health_);
-    if (health_ <= 0 && health_ != 0) {
-        pVehicleRef_->setStartHealth(0);
-        pVehicleRef_->setHealth(-1);
-        pVehicleRef_->playAnimation(pVehicleRef_->burntAnimation());
-    } else {
-        pVehicleRef_->setStartHealth(health_);
-        pVehicleRef_->playAnimation(pVehicleRef_->regularAnimation());
-    }
-
-    // Restore vehicle back to its original slot index
-    if (origVehicleIndex_ >= 0 && origVehicleIndex_ < static_cast<int>(pMission_->numVehicles())) {
-        size_t currentIdx = pMission_->numVehicles() - 1;
-        if (currentIdx != static_cast<size_t>(origVehicleIndex_)) {
-            pMission_->moveVehicleToIndex(currentIdx, static_cast<size_t>(origVehicleIndex_));
-        }
-    }
-
-    // Reattach driver
-    if (origDriver_) {
-        pVehicleRef_->setDriver(origDriver_, true);
-        origDriver_->setPosition(pVehicleRef_->position());
-    }
+    if (!pMission_ || !removal_.restore(*pMission_)) return false;
 
     // Restore all affected pedestrian routes
     for (auto &pair : affectedPedRoutes_) {
@@ -569,15 +522,14 @@ SpawnStaticCommand::SpawnStaticCommand(rs_knl::Mission *pMission, uint16_t stati
 
 bool SpawnStaticCommand::execute() {
     if (!pMission_) return false;
+    if (removal_.holdsObject()) return removal_.restore(*pMission_);
     pSpawnedStatic_ = pMission_->spawnStatic(staticId_, pos_, baseAnim_, orientation_);
     return pSpawnedStatic_ != nullptr;
 }
 
 bool SpawnStaticCommand::undo() {
     if (!pMission_ || !pSpawnedStatic_) return false;
-    bool res = pMission_->removeStatic(pSpawnedStatic_);
-    pSpawnedStatic_ = nullptr;
-    return res;
+    return removal_.remove(*pMission_, pSpawnedStatic_);
 }
 
 std::string SpawnStaticCommand::description() const {
@@ -589,22 +541,17 @@ std::string SpawnStaticCommand::description() const {
 DeleteStaticCommand::DeleteStaticCommand(rs_knl::Mission *pMission, rs_knl::Static *pStatic)
     : pMission_(pMission), pStaticRef_(pStatic) {
     if (pStatic) {
-        staticId_ = pStatic->subType();
-        baseAnim_ = pStatic->getDrawAnimation();
-        orientation_ = static_cast<uint8_t>(pStatic->orientation() * 64);
         pos_ = rs_knl::TilePoint(pStatic->tileX(), pStatic->tileY(), pStatic->tileZ());
     }
 }
 
 bool DeleteStaticCommand::execute() {
     if (!pMission_ || !pStaticRef_) return false;
-    return pMission_->removeStatic(pStaticRef_);
+    return removal_.remove(*pMission_, pStaticRef_);
 }
 
 bool DeleteStaticCommand::undo() {
-    if (!pMission_) return false;
-    pStaticRef_ = pMission_->spawnStatic(staticId_, pos_, baseAnim_, orientation_);
-    return pStaticRef_ != nullptr;
+    return pMission_ && removal_.restore(*pMission_);
 }
 
 std::string DeleteStaticCommand::description() const {
@@ -618,15 +565,14 @@ SpawnWeaponCommand::SpawnWeaponCommand(rs_knl::Mission *pMission, rs_knl::Weapon
 
 bool SpawnWeaponCommand::execute() {
     if (!pMission_) return false;
+    if (removal_.holdsObject()) return removal_.restore(*pMission_);
     pSpawnedWeapon_ = pMission_->spawnGroundWeapon(wType_, pos_);
     return pSpawnedWeapon_ != nullptr;
 }
 
 bool SpawnWeaponCommand::undo() {
     if (!pMission_ || !pSpawnedWeapon_) return false;
-    bool res = pMission_->removeGroundWeapon(pSpawnedWeapon_);
-    pSpawnedWeapon_ = nullptr;
-    return res;
+    return removal_.remove(*pMission_, pSpawnedWeapon_);
 }
 
 std::string SpawnWeaponCommand::description() const {
@@ -638,20 +584,17 @@ std::string SpawnWeaponCommand::description() const {
 DeleteWeaponCommand::DeleteWeaponCommand(rs_knl::Mission *pMission, rs_knl::WeaponInstance *pWeapon)
     : pMission_(pMission), pWeaponRef_(pWeapon) {
     if (pWeapon) {
-        wType_ = pWeapon->type();
         pos_ = rs_knl::TilePoint(pWeapon->tileX(), pWeapon->tileY(), pWeapon->tileZ());
     }
 }
 
 bool DeleteWeaponCommand::execute() {
     if (!pMission_ || !pWeaponRef_) return false;
-    return pMission_->removeGroundWeapon(pWeaponRef_);
+    return removal_.remove(*pMission_, pWeaponRef_);
 }
 
 bool DeleteWeaponCommand::undo() {
-    if (!pMission_) return false;
-    pWeaponRef_ = pMission_->spawnGroundWeapon(wType_, pos_);
-    return pWeaponRef_ != nullptr;
+    return pMission_ && removal_.restore(*pMission_);
 }
 
 std::string DeleteWeaponCommand::description() const {
@@ -860,7 +803,9 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
                         oldDriver->clearScriptSteps();
                         rs_knl::MissionManager::buildScriptedActionsForPed(pMission_, oldDriver);
                     }
-                    if (!pSpawnedDriver_ && pMission_) {
+                    if (spawnedDriverRemoval_.holdsObject()) {
+                        spawnedDriverRemoval_.restore(*pMission_);
+                    } else if (!pSpawnedDriver_ && pMission_) {
                         pSpawnedDriver_ = pMission_->spawnPed(
                             rs_knl::PedInstance::kPedTypeCivilian, pVeh->position(), static_cast<uint8_t>(pVeh->direction()));
                     }
@@ -892,8 +837,7 @@ void ModifyEntityAttributesCommand::apply(const Attrs &attrs, bool isUndo) {
                 // Undoing back to oldAttrs
                 if (pSpawnedDriver_) {
                     pVeh->setDriver(nullptr);
-                    if (pMission_) pMission_->removePed(pSpawnedDriver_);
-                    pSpawnedDriver_ = nullptr;
+                    if (pMission_) spawnedDriverRemoval_.remove(*pMission_, pSpawnedDriver_);
                 }
                 if (newAttrs_.pDriver && newAttrs_.pDriver != pPreviousDriver_) {
                     newAttrs_.pDriver->setScriptSteps(newDriverPreviousRoute_);

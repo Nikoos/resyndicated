@@ -29,6 +29,7 @@
 #define MISSION_H
 
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 #include <set>
@@ -209,6 +210,14 @@ public:
     PedInstance* spawnPed(PedInstance::PedType type, const TilePoint &pos, uint8_t orientation, uint16_t baseAnim = 0, int factionId = 0);
     PedInstance* spawnPlayerAgent(size_t squadSlot, const TilePoint &pos, uint8_t orientation);
     bool removePed(PedInstance *pPed);
+    /*!
+     * Takes a ped out of the mission without destroying it: he leaves his
+     * vehicle and the squad, and the objectives lose him as their target.
+     * \return null if the ped does not belong to the mission.
+     */
+    std::unique_ptr<PedInstance> releasePed(PedInstance *pPed);
+    //! Puts a released ped at the given position of the list
+    void insertPed(size_t index, std::unique_ptr<PedInstance> pPed);
     int countFactionAgents(int factionId, PedInstance *pExclude = nullptr);
     int allocateFactionSlot(int factionId, PedInstance *pPed);
     int countPlayerAgents() const;
@@ -219,6 +228,14 @@ public:
     void addVehicle(Vehicle *pVehicle) { vehicles_.push_back(pVehicle); }
     Vehicle* spawnVehicle(uint8_t type, const TilePoint &pos, uint8_t orientation, uint16_t baseAnim = 0);
     bool removeVehicle(Vehicle *pVehicle);
+    /*!
+     * Takes a vehicle out of the mission without destroying it: its passengers
+     * get off, the train is closed up and the objectives lose it as their target.
+     * \return null if the vehicle does not belong to the mission.
+     */
+    std::unique_ptr<Vehicle> releaseVehicle(Vehicle *pVehicle);
+    //! Puts a released vehicle at the given position of the list
+    void insertVehicle(size_t index, std::unique_ptr<Vehicle> pVehicle);
     void moveVehicleToIndex(size_t fromIndex, size_t toIndex);
 
     size_t numWeaponsOnGround() const { return weaponsOnGround_.size(); }
@@ -230,6 +247,10 @@ public:
     WeaponInstance* spawnGroundWeapon(Weapon::WeaponType wType, const TilePoint &pos);
     WeaponInstance* spawnGroundWeapon(Weapon *pWeapon, const TilePoint &pos);
     bool removeGroundWeapon(WeaponInstance *pWeapon);
+    //! Takes a weapon from the ground without destroying it (null if it is not there)
+    std::unique_ptr<WeaponInstance> releaseGroundWeapon(WeaponInstance *pWeapon);
+    //! Puts a released weapon at the given position of the list
+    void insertGroundWeapon(size_t index, std::unique_ptr<WeaponInstance> pWeapon);
 
     //! Return the numbers of Static
     size_t numStatics() { return statics_.size(); }
@@ -239,6 +260,10 @@ public:
     void addStatic(std::unique_ptr<Static> aStatic);
     Static* spawnStatic(uint16_t staticId, const TilePoint &pos, uint16_t baseAnim = 0, uint8_t orientation = 0);
     bool removeStatic(Static *pStatic);
+    //! Takes a static out of the mission without destroying it (null if it is not there)
+    std::unique_ptr<Static> releaseStatic(Static *pStatic);
+    //! Puts a released static at the given position of the list
+    void insertStatic(size_t index, std::unique_ptr<Static> pStatic);
 
     //! Squad spawn points
     void setSquadSpawnPoint(size_t agentIndex, const TilePoint &pos, uint8_t orientation);

@@ -415,6 +415,7 @@ TEST_CASE("New Blank Canvas Mission Setup with 4 Squad Spawn Points Passes Valid
     while (m->numStatics() > 0) {
         m->removeStatic(m->statics(0));
     }
+    m->clearObjectives();
 
     // Clear map and build concrete platform at (64, 48) on Z=1
     rs_knl::Map *pMap = m->map();

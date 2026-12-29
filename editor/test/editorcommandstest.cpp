@@ -37,6 +37,8 @@
 #include "rs-kernel/model/vehicle.h"
 #include "rs-kernel/model/weapon.h"
 #include "rs-kernel/model/leveldata.h"
+#include "rs-kernel/model/objectivedesc.h"
+#include "rs-kernel/model/train.h"
 #include "rs-kernel/ia/actions.h"
 
 TEST_CASE("Editor Commands for Vehicles and Routes", "[editor][commands][vehicle][requires-data]") {
@@ -638,8 +640,12 @@ TEST_CASE("Editor Commands for Ground Weapons", "[editor][commands][weapon][requ
 
         REQUIRE(delCmd.undo());
         CHECK(m22->numWeaponsOnGround() == initialCount);
-        auto *restoredWeapon = m22->weaponOnGround(m22->numWeaponsOnGround() - 1);
-        REQUIRE(restoredWeapon != nullptr);
+        auto *restoredWeapon = pFoundWeapon;
+        bool restored = false;
+        for (size_t i = 0; i < m22->numWeaponsOnGround(); ++i) {
+            restored = restored || m22->weaponOnGround(i) == pFoundWeapon;
+        }
+        REQUIRE(restored);
         CHECK(restoredWeapon->type() == rs_knl::Weapon::Shotgun);
         CHECK(restoredWeapon->tileX() == 49);
         CHECK(restoredWeapon->tileY() == 80);
@@ -822,4 +828,198 @@ TEST_CASE("Editor Commands for NPC IPA Preset Locks", "[editor][commands][ipa][r
     CHECK(pNpc->perception().amount() == pNpc->perception().dependency());
 
     misMgr.destroyMission();
+}
+
+namespace {
+
+//! What is needed to open a mission and change it
+struct CommandsFixture {
+    rs_eng::AppContext ctx;
+    std::unique_ptr<rs_eng::System> pSystem = rs_eng::System::createSystem();
+    rs_eng::AnimationManager animMgr;
+    rs_knl::ModManager modMgr;
+    rs_knl::WeaponManager weaponMgr;
+    rs_knl::AgentManager agentMgr;
+    rs_eng::TileManager tileMgr;
+    std::unique_ptr<rs_knl::MissionManager> pMissionMgr;
+    rs_knl::Mission *m = nullptr;
+    rs_win_editor::EditorCommandStack stack;
+
+    explicit CommandsFixture(int missionId) {
+        initTestDataFolders();
+        rs_eng::OriginalFilesAnimationLoader().loadAnimations(animMgr);
+        modMgr.reset();
+        weaponMgr.reset();
+        agentMgr.setModManager(&modMgr);
+        agentMgr.setWeaponManager(&weaponMgr);
+        agentMgr.reset();
+        REQUIRE(tileMgr.loadTiles());
+        pMissionMgr = std::make_unique<rs_knl::MissionManager>(&tileMgr);
+        LevelData::LevelDataAll ld;
+        REQUIRE(pMissionMgr->load_level_data(missionId, ld));
+        m = pMissionMgr->create_mission(ld);
+        REQUIRE(m != nullptr);
+        pMissionMgr->setMission(m);
+        REQUIRE(m->buildNavigationGraph());
+    }
+
+    template <class Command, class... Args>
+    bool run(Args &&...args) {
+        return stack.pushAndExecute(std::make_unique<Command>(std::forward<Args>(args)...));
+    }
+};
+
+using rs_knl::TilePoint;
+
+} // namespace
+
+TEST_CASE("Undoing a removal gives the same object back", "[editor][commands][requires-data]") {
+    CommandsFixture f(1);
+    rs_knl::Mission *m = f.m;
+
+    SECTION("Ped moved, then deleted") {
+        const size_t index = 8;
+        rs_knl::PedInstance *pPed = m->ped(index);
+        const size_t count = m->numPeds();
+        const TilePoint start = pPed->position();
+        const auto steps = pPed->scriptSteps().size();
+        const TilePoint moved(20, 21, 1, 10, 20);
+        REQUIRE(f.run<rs_win_editor::MoveEntityCommand>(pPed, start, moved, m));
+        REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, pPed));
+        CHECK(m->numPeds() == count - 1);
+
+        REQUIRE(f.stack.undo());
+        CHECK(m->numPeds() == count);
+        REQUIRE(m->ped(index) == pPed);
+        CHECK(pPed->position().tx == 20);
+        CHECK(pPed->position().ox == 10);
+        CHECK(pPed->scriptSteps().size() == steps);
+
+        // The older command still refers to the ped of the mission
+        REQUIRE(f.stack.undo());
+        CHECK(m->ped(index)->position().tx == start.tx);
+        CHECK(m->ped(index)->position().ox == start.ox);
+
+        REQUIRE(f.stack.redo());
+        REQUIRE(f.stack.redo());
+        CHECK(m->numPeds() == count - 1);
+    }
+
+    SECTION("Ped created, moved, undone and redone") {
+        REQUIRE(f.run<rs_win_editor::SpawnPedCommand>(m, rs_knl::PedInstance::kPedTypeGuard, TilePoint(20, 20, 1), 64));
+        rs_knl::PedInstance *pPed = m->ped(m->numPeds() - 1);
+        REQUIRE(f.run<rs_win_editor::MoveEntityCommand>(pPed, pPed->position(), TilePoint(22, 23, 1), m));
+        REQUIRE(f.stack.undo());
+        REQUIRE(f.stack.undo());
+        REQUIRE(f.stack.redo());
+        REQUIRE(f.stack.redo());
+        REQUIRE(m->ped(m->numPeds() - 1) == pPed);
+        CHECK(pPed->tileX() == 22);
+        CHECK(pPed->tileY() == 23);
+    }
+
+    SECTION("Agent of the player") {
+        rs_knl::PedInstance *pAgent = m->ped(1);
+        REQUIRE(pAgent->isOurAgent());
+        const TilePoint start = pAgent->position();
+        const TilePoint spawnPoint = m->getSquadSpawnPoint(1);
+        REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, pAgent));
+        CHECK(m->getSquadSpawnPoint(1).tx == -1);
+        REQUIRE(f.stack.undo());
+        CHECK(m->ped(1) == pAgent);
+        CHECK(pAgent->position().tx == start.tx);
+        CHECK(pAgent->position().ox == start.ox);
+        CHECK(m->getSquadSpawnPoint(1).tx == spawnPoint.tx);
+        CHECK(m->getSquadSpawnPoint(1).ox == spawnPoint.ox);
+    }
+
+    SECTION("Driver, then his vehicle") {
+        REQUIRE(f.run<rs_win_editor::SpawnVehicleCommand>(m, uint8_t(rs_knl::Vehicle::kVehicleTypeRegularCar),
+            TilePoint(20, 20, 1), uint8_t(64), 100, int(rs_knl::PedInstance::kPedTypeCivilian)));
+        rs_knl::Vehicle *pCar = m->vehicle(m->numVehicles() - 1);
+        rs_knl::PedInstance *pDriver = pCar->getDriver();
+        REQUIRE(pDriver != nullptr);
+        REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, pDriver));
+        CHECK(pCar->getDriver() == nullptr);
+        REQUIRE(f.run<rs_win_editor::DeleteVehicleCommand>(m, pCar));
+
+        REQUIRE(f.stack.undo());
+        REQUIRE(f.stack.undo());
+        CHECK(m->vehicle(m->numVehicles() - 1) == pCar);
+        CHECK(pCar->getDriver() == pDriver);
+        CHECK(pDriver->inVehicle() == pCar);
+
+        // The creation as well, with its driver
+        const size_t peds = m->numPeds();
+        const size_t vehicles = m->numVehicles();
+        REQUIRE(f.stack.undo());
+        CHECK(m->numPeds() == peds - 1);
+        CHECK(m->numVehicles() == vehicles - 1);
+        REQUIRE(f.stack.redo());
+        CHECK(m->vehicle(vehicles - 1) == pCar);
+        CHECK(pCar->getDriver() == pDriver);
+    }
+
+    SECTION("Train") {
+        const size_t first = m->numVehicles();
+        REQUIRE(f.run<rs_win_editor::SpawnVehicleCommand>(m, uint8_t(0xFE), TilePoint(20, 40, 1), uint8_t(0), 100));
+        REQUIRE(m->numVehicles() == first + 6);
+        auto part = [&](size_t i) { return dynamic_cast<rs_knl::TrainBody *>(m->vehicle(first + i)); };
+        auto isLinked = [&]() {
+            for (size_t i = 0; i < 5; ++i) {
+                if (part(i)->getNext() != part(i + 1)) return false;
+            }
+            return true;
+        };
+        REQUIRE(isLinked());
+        rs_knl::TrainBody *pThird = part(2);
+        REQUIRE(f.run<rs_win_editor::DeleteVehicleCommand>(m, pThird));
+        CHECK(part(1)->getNext() == part(2));
+        REQUIRE(f.stack.undo());
+        CHECK(part(2) == pThird);
+        CHECK(isLinked());
+        REQUIRE(f.stack.undo());
+        CHECK(m->numVehicles() == first);
+        REQUIRE(f.stack.redo());
+        CHECK(part(2) == pThird);
+        CHECK(isLinked());
+    }
+
+    SECTION("Statics and weapons keep their place") {
+        REQUIRE(m->numStatics() > 1);
+        rs_knl::Static *pStatic = m->statics(0);
+        REQUIRE(f.run<rs_win_editor::DeleteStaticCommand>(m, pStatic));
+        CHECK(m->statics(0) != pStatic);
+        REQUIRE(f.stack.undo());
+        CHECK(m->statics(0) == pStatic);
+
+        REQUIRE(f.run<rs_win_editor::SpawnWeaponCommand>(m, rs_knl::Weapon::Minigun, TilePoint(20, 20, 1, 30, 40)));
+        rs_knl::WeaponInstance *pWeapon = m->weaponOnGround(m->numWeaponsOnGround() - 1);
+        REQUIRE(f.run<rs_win_editor::DeleteWeaponCommand>(m, pWeapon));
+        REQUIRE(f.stack.undo());
+        CHECK(m->weaponOnGround(m->numWeaponsOnGround() - 1) == pWeapon);
+        CHECK(pWeapon->position().ox == 30);
+    }
+
+    SECTION("Target of an objective") {
+        rs_knl::PedInstance *pPed = m->ped(9);
+        m->addObjective(new rs_knl::ObjAssassinate(pPed));
+        auto *pObjective = static_cast<rs_knl::TargetObjective *>(m->objective(m->numObjectives() - 1));
+        REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, pPed));
+        CHECK(pObjective->target() == nullptr);
+        REQUIRE(f.stack.undo());
+        CHECK(pObjective->target() == pPed);
+    }
+
+    SECTION("The history may outlive the mission") {
+        REQUIRE(f.run<rs_win_editor::SpawnVehicleCommand>(m, uint8_t(rs_knl::Vehicle::kVehicleTypeRegularCar),
+            TilePoint(20, 20, 1), uint8_t(64), 100, int(rs_knl::PedInstance::kPedTypeCivilian)));
+        REQUIRE(f.run<rs_win_editor::SpawnStaticCommand>(m, uint16_t(0x26), TilePoint(24, 24, 1)));
+        REQUIRE(f.run<rs_win_editor::DeleteStaticCommand>(m, m->statics(m->numStatics() - 1)));
+        REQUIRE(f.run<rs_win_editor::DeleteVehicleCommand>(m, m->vehicle(m->numVehicles() - 1)));
+        REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, m->ped(m->numPeds() - 1)));
+        f.pMissionMgr->destroyMission();
+        f.stack.clear();
+        CHECK_FALSE(f.stack.canUndo());
+    }
 }

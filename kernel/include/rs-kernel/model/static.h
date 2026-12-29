@@ -176,6 +176,8 @@ public:
 
     //! Initialize navigation graph blocking for the tiles occupied by this gate
     void initNavigationBlocker(Mission *pMission);
+    //! Makes the covered tiles walkable again and forgets the mission
+    void releaseNavigationBlocker();
     const std::vector<int> &coveredTiles() const { return coveredTiles_; }
 
 protected:

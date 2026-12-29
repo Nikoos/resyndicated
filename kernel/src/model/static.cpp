@@ -475,11 +475,17 @@ LargeDoor::LargeDoor(uint16_t anId, Map *pMap, uint16_t baseAnim):
 }
 
 LargeDoor::~LargeDoor() {
+    releaseNavigationBlocker();
+}
+
+void LargeDoor::releaseNavigationBlocker() {
     if (pMission_ && pMission_->mdpoints_) {
         for (int idx : coveredTiles_) {
             pMission_->mdpoints_[idx].flags |= kWalkable;
         }
     }
+    pMission_ = nullptr;
+    coveredTiles_.clear();
 }
 
 void LargeDoor::initNavigationBlocker(Mission *pMission) {

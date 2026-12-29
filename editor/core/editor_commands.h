@@ -33,6 +33,7 @@
 #include "rs-kernel/model/vehicle.h"
 #include "rs-kernel/model/static.h"
 #include "rs-kernel/model/weapon.h"
+#include "entity_removal.h"
 #include "objective_factory.h"
 
 namespace rs_win_editor {
@@ -141,6 +142,8 @@ private:
     uint8_t ipaIntelligence_{0x50};
     uint8_t ipaPerception_{0x50};
     rs_knl::PedInstance *pSpawnedPed_{nullptr};
+    //! Holds the ped once undone
+    PedRemoval removal_;
 };
 
 /*!
@@ -156,15 +159,13 @@ public:
 private:
     rs_knl::Mission *pMission_;
     rs_knl::PedInstance *pPedRef_;
-    rs_knl::PedInstance::PedType type_;
     bool isOurAgent_{false};
     size_t squadSlot_{0};
     rs_knl::TilePoint pos_;
-    uint8_t orientation_;
-    int health_;
-    uint16_t baseAnim_{0};
-    std::vector<rs_knl::ScriptStep> scriptSteps_;
-    std::vector<rs_knl::Weapon::WeaponType> weapons_;
+    //! Spawn point of the squad for the agents of the player
+    rs_knl::TilePoint spawnPoint_;
+    uint8_t spawnOrientation_{0};
+    PedRemoval removal_;
 };
 
 /*!
@@ -178,10 +179,15 @@ public:
     std::string description() const override;
 
 private:
+    //! Returns the moved ped, or the driver of the moved vehicle
+    rs_knl::PedInstance *pedWithRoute() const;
+
     rs_knl::MapObject *pObj_;
     rs_knl::TilePoint oldPos_;
     rs_knl::TilePoint newPos_;
     rs_knl::Mission *pMission_;
+    //! Route before the move, whose first step may not be at the old position
+    std::vector<rs_knl::ScriptStep> oldSteps_;
 };
 
 /*!
@@ -212,6 +218,9 @@ private:
     rs_knl::Vehicle *pSpawnedVehicle_{nullptr};
     std::vector<rs_knl::Vehicle*> spawnedVehicles_;
     rs_knl::PedInstance *pSpawnedDriver_{nullptr};
+    //! Hold the vehicles, last one first, and the driver once undone
+    std::vector<VehicleRemoval> vehicleRemovals_;
+    PedRemoval driverRemoval_;
 };
 
 /*!
@@ -227,13 +236,10 @@ public:
 private:
     rs_knl::Mission *pMission_;
     rs_knl::Vehicle *pVehicleRef_;
-    uint8_t type_;
     rs_knl::TilePoint pos_;
-    uint8_t orientation_;
-    int health_{0};
-    uint16_t baseAnim_{0};
     int origVehicleIndex_{-1};
     rs_knl::PedInstance *origDriver_{nullptr};
+    VehicleRemoval removal_;
     std::vector<std::pair<rs_knl::PedInstance*, std::vector<rs_knl::ScriptStep>>> affectedPedRoutes_;
 };
 
@@ -256,6 +262,8 @@ private:
     uint16_t baseAnim_{0};
     uint8_t orientation_{0};
     rs_knl::Static *pSpawnedStatic_{nullptr};
+    //! Holds the static once undone
+    StaticRemoval removal_;
 };
 
 /*!
@@ -271,10 +279,8 @@ public:
 private:
     rs_knl::Mission *pMission_;
     rs_knl::Static *pStaticRef_;
-    uint16_t staticId_;
-    uint16_t baseAnim_{0};
-    uint8_t orientation_{0};
     rs_knl::TilePoint pos_;
+    StaticRemoval removal_;
 };
 
 /*!
@@ -292,6 +298,8 @@ private:
     rs_knl::Weapon::WeaponType wType_;
     rs_knl::TilePoint pos_;
     rs_knl::WeaponInstance *pSpawnedWeapon_{nullptr};
+    //! Holds the weapon once undone
+    WeaponRemoval removal_;
 };
 
 /*!
@@ -307,8 +315,8 @@ public:
 private:
     rs_knl::Mission *pMission_;
     rs_knl::WeaponInstance *pWeaponRef_;
-    rs_knl::Weapon::WeaponType wType_;
     rs_knl::TilePoint pos_;
+    WeaponRemoval removal_;
 };
 
 /*!
@@ -367,6 +375,8 @@ private:
     Attrs oldAttrs_;
     Attrs newAttrs_;
     rs_knl::PedInstance *pSpawnedDriver_{nullptr};
+    //! Holds the created driver once undone
+    PedRemoval spawnedDriverRemoval_;
     rs_knl::TilePoint oldDriverExitPos_;
     rs_knl::PedInstance *pPreviousDriver_{nullptr};
     std::vector<rs_knl::ScriptStep> oldDriverRoute_;

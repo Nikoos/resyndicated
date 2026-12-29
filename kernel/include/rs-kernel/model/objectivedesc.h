@@ -172,6 +172,8 @@ public:
     }
 
     MapObject * target() { return p_target_; }
+    //! Null means that the target does not exist any more
+    void setTarget(MapObject *pTarget) { p_target_ = pTarget; }
 protected:
     /*!
      * All targeted objectives sends the same event to indicate

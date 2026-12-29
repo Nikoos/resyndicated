@@ -3215,10 +3215,24 @@ PedInstance* Mission::spawnPlayerAgent(size_t squadSlot, const TilePoint &pos, u
     return p;
 }
 
+//! An objective must not keep a target which is not in the mission any more
+static void forgetObjectiveTarget(const std::vector<ObjectiveDesc *> &objectives, const MapObject *pObject) {
+    for (ObjectiveDesc *pObjective : objectives) {
+        auto *pTargetObjective = dynamic_cast<TargetObjective *>(pObjective);
+        if (pTargetObjective && pTargetObjective->target() == pObject) {
+            pTargetObjective->setTarget(nullptr);
+        }
+    }
+}
+
 bool Mission::removePed(PedInstance *pPed) {
-    if (!pPed) return false;
+    return releasePed(pPed) != nullptr;
+}
+
+std::unique_ptr<PedInstance> Mission::releasePed(PedInstance *pPed) {
+    if (!pPed) return nullptr;
     auto it = std::find(peds_.begin(), peds_.end(), pPed);
-    if (it == peds_.end()) return false;
+    if (it == peds_.end()) return nullptr;
 
     removeArmedPed(pPed);
     auto escIt = std::find(escapedPeds_.begin(), escapedPeds_.end(), pPed);
@@ -3242,10 +3256,16 @@ bool Mission::removePed(PedInstance *pPed) {
             }
         }
     }
+    forgetObjectiveTarget(objectives_, pPed);
 
     peds_.erase(it);
-    delete pPed;
-    return true;
+    return std::unique_ptr<PedInstance>(pPed);
+}
+
+void Mission::insertPed(size_t index, std::unique_ptr<PedInstance> pPed) {
+    if (!pPed) return;
+    peds_.insert(peds_.begin() + std::min(index, peds_.size()), pPed.get());
+    pPed.release();
 }
 
 Vehicle* Mission::spawnVehicle(uint8_t type, const TilePoint &pos, uint8_t orientation, uint16_t baseAnim) {
@@ -3355,9 +3375,13 @@ Vehicle* Mission::spawnVehicle(uint8_t type, const TilePoint &pos, uint8_t orien
 }
 
 bool Mission::removeVehicle(Vehicle *pVehicle) {
-    if (!pVehicle) return false;
+    return releaseVehicle(pVehicle) != nullptr;
+}
+
+std::unique_ptr<Vehicle> Mission::releaseVehicle(Vehicle *pVehicle) {
+    if (!pVehicle) return nullptr;
     auto it = std::find(vehicles_.begin(), vehicles_.end(), pVehicle);
-    if (it == vehicles_.end()) return false;
+    if (it == vehicles_.end()) return nullptr;
 
     // Unlink train carriage pointers
     for (Vehicle *v : vehicles_) {
@@ -3369,9 +3393,20 @@ bool Mission::removeVehicle(Vehicle *pVehicle) {
         }
     }
 
+    // Not the version of the trains, which looks for a platform
+    while (!pVehicle->passengers().empty()) {
+        pVehicle->Vehicle::dropPassenger(pVehicle->passengers().front());
+    }
+    forgetObjectiveTarget(objectives_, pVehicle);
+
     vehicles_.erase(it);
-    delete pVehicle;
-    return true;
+    return std::unique_ptr<Vehicle>(pVehicle);
+}
+
+void Mission::insertVehicle(size_t index, std::unique_ptr<Vehicle> pVehicle) {
+    if (!pVehicle) return;
+    vehicles_.insert(vehicles_.begin() + std::min(index, vehicles_.size()), pVehicle.get());
+    pVehicle.release();
 }
 
 void Mission::moveVehicleToIndex(size_t fromIndex, size_t toIndex) {
@@ -3484,14 +3519,30 @@ Static* Mission::spawnStatic(uint16_t staticId, const TilePoint &pos, uint16_t b
 }
 
 bool Mission::removeStatic(Static *pStatic) {
-    if (!pStatic) return false;
-    for (auto it = statics_.begin(); it != statics_.end(); ++it) {
-        if (it->get() == pStatic) {
-            statics_.erase(it);
-            return true;
-        }
+    return releaseStatic(pStatic) != nullptr;
+}
+
+std::unique_ptr<Static> Mission::releaseStatic(Static *pStatic) {
+    if (!pStatic) return nullptr;
+    auto it = std::find_if(statics_.begin(), statics_.end(),
+        [pStatic](const std::unique_ptr<Static> &s) { return s.get() == pStatic; });
+    if (it == statics_.end()) return nullptr;
+
+    if (auto *pDoor = dynamic_cast<LargeDoor *>(pStatic)) {
+        // The door may outlive the mission
+        pDoor->releaseNavigationBlocker();
     }
-    return false;
+    std::unique_ptr<Static> pReleased = std::move(*it);
+    statics_.erase(it);
+    return pReleased;
+}
+
+void Mission::insertStatic(size_t index, std::unique_ptr<Static> pStatic) {
+    if (!pStatic) return;
+    if (auto *pDoor = dynamic_cast<LargeDoor *>(pStatic.get())) {
+        pDoor->initNavigationBlocker(this);
+    }
+    statics_.insert(statics_.begin() + std::min(index, statics_.size()), std::move(pStatic));
 }
 
 WeaponInstance* Mission::spawnGroundWeapon(Weapon *pWeapon, const TilePoint &pos) {
@@ -3514,12 +3565,22 @@ WeaponInstance* Mission::spawnGroundWeapon(Weapon::WeaponType wType, const TileP
 }
 
 bool Mission::removeGroundWeapon(WeaponInstance *pWeapon) {
-    if (!pWeapon) return false;
+    return releaseGroundWeapon(pWeapon) != nullptr;
+}
+
+std::unique_ptr<WeaponInstance> Mission::releaseGroundWeapon(WeaponInstance *pWeapon) {
+    if (!pWeapon) return nullptr;
     auto it = std::find(weaponsOnGround_.begin(), weaponsOnGround_.end(), pWeapon);
-    if (it == weaponsOnGround_.end()) return false;
+    if (it == weaponsOnGround_.end()) return nullptr;
+    forgetObjectiveTarget(objectives_, pWeapon);
     weaponsOnGround_.erase(it);
-    delete pWeapon;
-    return true;
+    return std::unique_ptr<WeaponInstance>(pWeapon);
+}
+
+void Mission::insertGroundWeapon(size_t index, std::unique_ptr<WeaponInstance> pWeapon) {
+    if (!pWeapon) return;
+    weaponsOnGround_.insert(weaponsOnGround_.begin() + std::min(index, weaponsOnGround_.size()), pWeapon.get());
+    pWeapon.release();
 }
 
 void Mission::setSquadSpawnPoint(size_t agentIndex, const TilePoint &pos, uint8_t orientation) {
