@@ -3250,7 +3250,8 @@ std::unique_ptr<PedInstance> Mission::releasePed(PedInstance *pPed) {
 
     for (Vehicle *v : vehicles_) {
         if (v) {
-            v->dropPassenger(pPed);
+            // Not the version of the trains, which looks for a place on the platform
+            v->Vehicle::dropPassenger(pPed);
             if (v->getDriver() == pPed) {
                 v->setDriver(nullptr);
             }

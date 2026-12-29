@@ -218,6 +218,9 @@ TilePoint TrainBody::findWalkablePlatformTile(const Mission &mission, const Tile
     double bestDist = 99999.0;
     
     int tz = dropPos.tz + 1; // Platform level
+    if (!mission.mdpoints_ || tz < 0 || tz >= mission.mmax_z_) {
+        return dropPos;
+    }
 
     // Search in a 5x5 area around dropPos at platform level
     for (int dx = -2; dx <= 2; ++dx) {

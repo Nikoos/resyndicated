@@ -21,6 +21,7 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "editor_commands.h"
 #include "ai_tactics.h"
@@ -845,7 +846,8 @@ struct CommandsFixture {
     rs_knl::Mission *m = nullptr;
     rs_win_editor::EditorCommandStack stack;
 
-    explicit CommandsFixture(int missionId) {
+    //! The native editor only builds the navigation graph for the validation
+    explicit CommandsFixture(int missionId, bool mustBuildGraph = true) {
         initTestDataFolders();
         rs_eng::OriginalFilesAnimationLoader().loadAnimations(animMgr);
         modMgr.reset();
@@ -860,7 +862,7 @@ struct CommandsFixture {
         m = pMissionMgr->create_mission(ld);
         REQUIRE(m != nullptr);
         pMissionMgr->setMission(m);
-        REQUIRE(m->buildNavigationGraph());
+        if (mustBuildGraph) REQUIRE(m->buildNavigationGraph());
     }
 
     template <class Command, class... Args>
@@ -1022,6 +1024,29 @@ TEST_CASE("Undoing a removal gives the same object back", "[editor][commands][re
         f.stack.clear();
         CHECK_FALSE(f.stack.canUndo());
     }
+}
+
+TEST_CASE("A ped is removed from a mission with a train", "[editor][commands][requires-data]") {
+    constexpr int kMissionWithTrain = 3;
+    const bool mustBuildGraph = GENERATE(false, true);
+    CommandsFixture f(kMissionWithTrain, mustBuildGraph);
+    rs_knl::Mission *m = f.m;
+    rs_knl::TrainBody *pTrain = nullptr;
+    for (size_t i = 0; i < m->numVehicles() && !pTrain; ++i) {
+        pTrain = dynamic_cast<rs_knl::TrainBody *>(m->vehicle(i));
+    }
+    REQUIRE(pTrain != nullptr);
+    // There is no platform above the top layer
+    pTrain->setPosition(TilePoint(1, 1, m->map()->maxTz() - 1));
+
+    rs_knl::PedInstance *pPed = m->ped(m->numPeds() - 1);
+    const TilePoint position = pPed->position();
+    REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, pPed));
+    // The train does not take care of a ped who was not inside
+    CHECK(pPed->position().tx == position.tx);
+    CHECK(pPed->position().ty == position.ty);
+    REQUIRE(f.stack.undo());
+    CHECK(m->ped(m->numPeds() - 1) == pPed);
 }
 
 TEST_CASE("The command stack knows if the mission is saved", "[editor][commands]") {
