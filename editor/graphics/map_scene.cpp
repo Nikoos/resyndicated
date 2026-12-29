@@ -42,6 +42,8 @@ namespace rs_win_editor {
 void MapScene::setMission(rs_knl::Mission *pMission, int missionId) {
     pMission_ = pMission;
     missionId_ = missionId;
+    // They belong to the previous mission
+    obscuredOverlays_.clear();
     activeZ_ = 0;
     explicitSelectedZ_ = 0;
     manualLayerOverride_ = false;
