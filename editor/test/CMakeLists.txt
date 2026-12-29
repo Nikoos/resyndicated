@@ -43,9 +43,9 @@ if(TARGET rs_imgui_editor_core)
     target_sources(test-editor PRIVATE editingscenetest.cpp edithistorytest.cpp missionsavetest.cpp missionsessiontest.cpp
                    mapviewtest.cpp ${CMAKE_SOURCE_DIR}/editor/imgui/map_view.cpp)
     target_link_libraries(test-editor PRIVATE rs_imgui_editor_core rs_imgui)
-    # A shell script takes the place of the game
+    # Shell scripts take the place of the game and of the dialogs of the desktop
     if(UNIX)
-        target_sources(test-editor PRIVATE playtesttest.cpp)
+        target_sources(test-editor PRIVATE folderdialogtest.cpp playtesttest.cpp)
     endif()
 endif()
 

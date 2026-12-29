@@ -69,7 +69,7 @@ The toolbar has buttons for the most common actions, and their tooltips give the
 | Deselect                      | `Esc`                                                   |
 | Undo / redo                   | `Ctrl+Z` / `Ctrl+Y`                                     |
 | Test the mission in the game  | `F5`                                                    |
-| Save                          | `Ctrl+S`, or `File -> Save As...` for another number or folder |
+| Save                          | `Ctrl+S`, or `File -> Save As...` for another number or folder (`Folder...` opens the dialog of the desktop) |
 | Quit                          | `Ctrl+Q`                                                |
 
 **Saving replaces the files of the mission**, so work on a copy of your original `DATA` folder. The save dialog first lists the files that will be replaced, the other missions that use the same map, and the mistakes found by the validation. The map is only written if it changed. `Save As...` also copies the briefings.

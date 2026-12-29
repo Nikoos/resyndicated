@@ -48,6 +48,8 @@ target_link_libraries(rs_imgui PUBLIC SDL3::SDL3)
 add_library(rs_imgui_editor_core STATIC
     editing_scene.cpp
     editing_scene.h
+    folder_dialog.cpp
+    folder_dialog.h
     mission_session.cpp
     mission_session.h
     playtest.cpp

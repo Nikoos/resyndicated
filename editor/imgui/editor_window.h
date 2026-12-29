@@ -35,6 +35,7 @@
 #include <SDL3/SDL_video.h>
 
 #include "bitmap.h"
+#include "folder_dialog.h"
 #include "map_view.h"
 #include "mission_session.h"
 #include "playtest.h"
@@ -113,6 +114,8 @@ private:
     void loadMission(int missionId);
     void startSaving(bool isSaveAs);
     void save();
+    //! Checks the game and the dialog of the desktop. Returns true if the window must be drawn.
+    bool updateOtherWindows();
     //! Checks the mission, then starts the game or shows the mistakes
     void preparePlaytest();
     void startPlaytest();
@@ -147,6 +150,8 @@ private:
 
     Playtest playtest_{ Playtest::findGame() };
     SaveForm saveForm_;
+    //! For the folder of the save dialog
+    FolderDialog folderDialog_;
     //! What to do once the changes are saved or given up
     std::function<void()> nextAction_;
     //! What to do before the next frame. An action can destroy textures that the current frame uses,

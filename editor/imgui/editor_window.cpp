@@ -76,8 +76,8 @@ constexpr const char *kErrorDialog = "Error";
 //! So the window is still drawn for a while after the last event, in frames and in milliseconds.
 constexpr int kFramesAfterEvent = 10;
 constexpr Uint64 kTimeAfterEvent = 500;
-//! Time between two checks that the game still runs, in milliseconds
-constexpr Sint32 kPlaytestCheckTime = 250;
+//! Time between two checks of the game or of a dialog of the desktop, in milliseconds
+constexpr Sint32 kCheckTime = 250;
 //! Big enough for any desktop, in pixels
 constexpr int kIconSize = 256;
 
@@ -381,6 +381,18 @@ void EditorWindow::startPlaytest() {
     playtest_.start(session_, error_);
 }
 
+bool EditorWindow::updateOtherWindows() {
+    bool hasChanged = false;
+    if (playtest_.update(error_)) {
+        hasChanged = true;
+    }
+    if (folderDialog_.isOpen()) {
+        if (folderDialog_.update(saveForm_.folder, error_)) saveForm_.plan = session_.planSave(saveForm_.target());
+        if (!folderDialog_.isOpen()) hasChanged = true;
+    }
+    return hasChanged;
+}
+
 void EditorWindow::updateTitle() {
     std::string title = kTitle;
     if (session_.mission()) {
@@ -449,7 +461,7 @@ void EditorWindow::run() {
         // Nothing moves on the map, so sleep until something happens
         const bool isIdle = framesToDraw <= 0 && SDL_GetTicks() - lastEventTime > kTimeAfterEvent;
         const bool hasEvent = processEvents(isIdle);
-        if (playtest_.update(error_) || hasEvent) {
+        if (updateOtherWindows() || hasEvent) {
             framesToDraw = kFramesAfterEvent;
             lastEventTime = SDL_GetTicks();
         }
@@ -464,9 +476,9 @@ bool EditorWindow::processEvents(bool wait) {
     bool hasEvent = false;
     if (!wait) {
         hasEvent = SDL_PollEvent(&event);
-    } else if (playtest_.isRunning()) {
-        // The end of the game is not an event
-        hasEvent = SDL_WaitEventTimeout(&event, kPlaytestCheckTime);
+    } else if (playtest_.isRunning() || folderDialog_.isOpen()) {
+        // The end of the game and the answer of the dialog are not events
+        hasEvent = SDL_WaitEventTimeout(&event, kCheckTime);
     } else {
         hasEvent = SDL_WaitEvent(&event);
     }
@@ -983,9 +995,15 @@ void EditorWindow::showSaveDialog() {
     const float width = ImGui::GetFontSize() * 34.0f;
     ImGui::Dummy(ImVec2(width, 0.0f));
     if (saveForm_.isSaveAs) {
-        bool hasChanged = ImGui::InputText("Folder", &saveForm_.folder);
+        ImGui::PushItemWidth(width * 0.7f);
+        bool hasChanged = ImGui::InputText("##folder", &saveForm_.folder);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(folderDialog_.isOpen());
+        if (ImGui::Button("Folder...")) folderDialog_.open(pWindow_.get(), saveForm_.folder);
+        ImGui::EndDisabled();
         hasChanged |= ImGui::InputInt("Mission", &saveForm_.missionId);
         hasChanged |= ImGui::InputInt("Map", &saveForm_.mapId);
+        ImGui::PopItemWidth();
         if (hasChanged) saveForm_.plan = session_.planSave(saveForm_.target());
     } else {
         showText(saveForm_.folder);
@@ -1022,7 +1040,10 @@ void EditorWindow::showSaveDialog() {
     ImGui::EndDisabled();
     ImGui::SameLine();
     const bool isCanceled = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
-    if (isConfirmed || isCanceled) ImGui::CloseCurrentPopup();
+    if (isConfirmed || isCanceled) {
+        folderDialog_.cancel();
+        ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
 
     if (isConfirmed) {
