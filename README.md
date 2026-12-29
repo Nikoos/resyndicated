@@ -278,6 +278,12 @@ A native editor based on SDL3 and Dear ImGui is in development. For now it can e
 ./build/linux-release/editor/resynd_editor_imgui
 ```
 
+To add it to the applications of your desktop, with its icon, copy the file that the build writes for it:
+
+```sh
+cp build/linux-release/editor/io.github.mork009.resyndicated.editor.desktop ~/.local/share/applications/
+```
+
 It can overwrite mission files, so choose a working copy of the `DATA` folder. See [EDITOR.md](EDITOR.md#native-editor-linux) for its options and controls. To leave it out of the build, configure with `-DBUILD_IMGUI_EDITOR=OFF`.
 
 To edit missions, use the Win32 editor with Wine. Extract `ReSyndicated-<version>-win-x64.zip` from [Releases](https://github.com/mork009/resyndicated/releases/) and run `wine resynd_editor.exe` with the Wine package of your distribution.

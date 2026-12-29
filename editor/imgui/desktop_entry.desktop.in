@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ReSyndicated Editor
+Comment=Edit the missions of ReSyndicated
+Exec="@CMAKE_BINARY_DIR@/editor/resynd_editor_imgui"
+Icon=@CMAKE_SOURCE_DIR@/data/resources/logo.png
+Terminal=false
+Categories=Game;

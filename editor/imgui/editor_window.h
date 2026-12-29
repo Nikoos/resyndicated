@@ -81,6 +81,7 @@ private:
         SaveTarget target() const;
     };
 
+    void setIcon();
     //! Returns true if there was at least one event
     bool processEvents(bool wait);
     void drawFrame();

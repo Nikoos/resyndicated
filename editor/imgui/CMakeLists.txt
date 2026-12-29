@@ -81,5 +81,7 @@ target_include_directories(resynd_editor_imgui SYSTEM PRIVATE "${CMAKE_CURRENT_B
 target_link_libraries(resynd_editor_imgui PRIVATE resynd_warnings rs_imgui_editor_core rs_imgui)
 # The bundled data is copied there
 set_target_properties(resynd_editor_imgui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/editor")
+# The desktop finds the name and the icon of a window in the file that has the identifier of the application
+configure_file(desktop_entry.desktop.in "${CMAKE_BINARY_DIR}/editor/io.github.mork009.resyndicated.editor.desktop" @ONLY)
 # The editor starts the game to test a mission
 add_dependencies(resynd_editor_imgui bundle_resynd_data resynd_game)

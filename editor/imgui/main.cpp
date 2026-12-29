@@ -25,6 +25,7 @@
 #include <string>
 
 #include <CLI/CLI.hpp>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_messagebox.h>
 
 #include "editor_config.h"
@@ -32,6 +33,7 @@
 #include "mission_session.h"
 #include "rs-engine/ui/settings_dialog.h"
 #include "rs-utils/io/file.h"
+#include "rs-utils/version.h"
 
 namespace {
 
@@ -76,6 +78,8 @@ int main(int argc, char *argv[]) {
     cli.add_option("--data", dataDir, "Use this original game data folder, without saving it")->check(CLI::ExistingDirectory);
     CLI11_PARSE(cli, argc, argv);
 
+    // Before the first window. The desktop entry has the same identifier.
+    SDL_SetAppMetadata("ReSyndicated Editor", RS_VERSION_STRING, "io.github.mork009.resyndicated.editor");
     try {
         // The session must outlive the window: destroying it stops SDL
         MissionSession session;

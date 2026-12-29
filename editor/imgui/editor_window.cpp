@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 
@@ -32,6 +33,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_timer.h>
+#include <SDL3_image/SDL_image.h>
 
 #include "imgui.h"
 #include "backends/imgui_impl_sdl3.h"
@@ -76,6 +78,8 @@ constexpr int kFramesAfterEvent = 10;
 constexpr Uint64 kTimeAfterEvent = 500;
 //! Time between two checks that the game still runs, in milliseconds
 constexpr Sint32 kPlaytestCheckTime = 250;
+//! Big enough for any desktop, in pixels
+constexpr int kIconSize = 256;
 
 struct Filter {
     const char *label;
@@ -272,6 +276,7 @@ EditorWindow::EditorWindow(MissionSession &session) : session_(session) {
     if (!pRenderer_) {
         throw std::runtime_error(SDL_GetError());
     }
+    setIcon();
     // Enough for the toolbar and the panel
     SDL_SetWindowMinimumSize(pWindow_.get(), 800, 500);
     SDL_SetRenderVSync(pRenderer_.get(), 1);
@@ -293,6 +298,15 @@ EditorWindow::~EditorWindow() {
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
+}
+
+void EditorWindow::setIcon() {
+    using SurfacePtr = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+    // The window works without it, so the errors are ignored
+    const SurfacePtr pLogo(IMG_Load(rs_utl::File::getResyndDataFullPath("resources/logo.png").c_str()), SDL_DestroySurface);
+    if (!pLogo) return;
+    const SurfacePtr pIcon(SDL_ScaleSurface(pLogo.get(), kIconSize, kIconSize, SDL_SCALEMODE_LINEAR), SDL_DestroySurface);
+    if (pIcon) SDL_SetWindowIcon(pWindow_.get(), pIcon.get());
 }
 
 void EditorWindow::leaveMission(std::function<void()> action) {
