@@ -40,6 +40,7 @@
 #include "backends/imgui_impl_sdlrenderer3.h"
 #include "misc/cpp/imgui_stdlib.h"
 
+#include "attribute_form.h"
 #include "sprite_rasterizer.h"
 #include "theme.h"
 #include "tile_rasterizer.h"
@@ -70,6 +71,7 @@ constexpr const char *kTitle = "ReSyndicated Editor - " RS_VERSION_STRING;
 constexpr const char *kOpenDialog = "Open mission";
 constexpr const char *kSaveDialog = "Save mission";
 constexpr const char *kPlaytestDialog = "Test mission";
+constexpr const char *kDraftDialog = "Attributes";
 constexpr const char *kUnsavedDialog = "Unsaved changes";
 constexpr const char *kErrorDialog = "Error";
 //! Dear ImGui spreads fast key presses and clicks over several frames, and fades the background of the dialogs.
@@ -127,25 +129,9 @@ constexpr const char *kTileCategories[] = {
 //! In the order of EntityKind
 constexpr const char *kEntityKinds[] = { "Characters", "Vehicles", "Static objects", "Weapons" };
 
-//! The first one is the player
-constexpr const char *kFactions[] = {
-    "Player", "1 - Blue", "2 - Orange", "3 - Yellow A", "4 - Yellow B", "5 - Purple", "6 - Grey", "7 - Cyan"
-};
-
 //! Shows text as it is: it must never be used as a format string
 void showText(const std::string &text) {
     ImGui::TextUnformatted(text.data(), text.data() + text.size());
-}
-
-const char *describePed(const rs_knl::PedInstance &ped) {
-    switch (ped.type()) {
-    case rs_knl::PedInstance::kPedTypeCivilian: return "Civilian";
-    case rs_knl::PedInstance::kPedTypeAgent:    return ped.isOurAgent() ? "Player agent" : "Enemy agent";
-    case rs_knl::PedInstance::kPedTypePolice:   return "Police officer";
-    case rs_knl::PedInstance::kPedTypeGuard:    return "Guard";
-    case rs_knl::PedInstance::kPedTypeCriminal: return "Criminal";
-    }
-    return "Character";
 }
 
 bool isKeyPressed(ImGuiKeyChord chord) {
@@ -309,14 +295,44 @@ void EditorWindow::setIcon() {
     if (pIcon) SDL_SetWindowIcon(pWindow_.get(), pIcon.get());
 }
 
-void EditorWindow::leaveMission(std::function<void()> action) {
-    pMapView_->cancel();
-    if (session_.isModified()) {
-        nextAction_ = std::move(action);
-        mustShowUnsavedDialog_ = true;
-    } else {
-        readyAction_ = std::move(action);
+void EditorWindow::updateDraft() {
+    draft_.update(session_.mission());
+    rs_knl::ShootableMapObject *pSelected = pMapView_->selectedEntity();
+    if (draft_.entity() == pSelected) return;
+    if (!draft_.isModified()) {
+        draft_.open(pSelected);
+        return;
     }
+
+    // Keep the entity selected until the user answers
+    const Tool tool = pMapView_->tool();
+    if (tool != Tool::SelectEntity) pMapView_->setTool(Tool::SelectEntity);
+    pMapView_->setSelectedEntity(draft_.entity());
+    leaveDraft([this, tool, pSelected]() {
+        if (tool != Tool::SelectEntity) pMapView_->setTool(tool);
+        pMapView_->setSelectedEntity(pSelected);
+    });
+}
+
+void EditorWindow::leaveDraft(std::function<void()> action) {
+    pMapView_->cancel();
+    if (draft_.isModified()) {
+        draftAction_ = std::move(action);
+        mustShowDraftDialog_ = true;
+    } else {
+        action();
+    }
+}
+
+void EditorWindow::leaveMission(std::function<void()> action) {
+    leaveDraft([this, action = std::move(action)]() {
+        if (session_.isModified()) {
+            nextAction_ = action;
+            mustShowUnsavedDialog_ = true;
+        } else {
+            readyAction_ = action;
+        }
+    });
 }
 
 void EditorWindow::openMission(int missionId) {
@@ -331,6 +347,7 @@ void EditorWindow::updateMission(bool hasChanged) {
     // When nothing changed, keep the position and the filters of the view
     if (hasChanged || !session_.mission()) {
         pMapView_->setMission(session_.mission(), session_.missionId());
+        draft_.open(nullptr);
         clearPaletteTextures();
         hasAmericanRevolt_ = rs_utl::File::hasAmericanRevoltData();
         report_ = {};
@@ -348,7 +365,10 @@ SaveTarget EditorWindow::SaveForm::target() const {
 }
 
 void EditorWindow::startSaving(bool isSaveAs) {
-    pMapView_->cancel();
+    leaveDraft([this, isSaveAs]() { openSaveDialog(isSaveAs); });
+}
+
+void EditorWindow::openSaveDialog(bool isSaveAs) {
     nextAction_ = nullptr;
     if (!session_.mission()) return;
 
@@ -366,7 +386,10 @@ void EditorWindow::save() {
 }
 
 void EditorWindow::preparePlaytest() {
-    pMapView_->cancel();
+    leaveDraft([this]() { checkPlaytest(); });
+}
+
+void EditorWindow::checkPlaytest() {
     if (!session_.mission()) return;
 
     playtestReport_ = session_.validate();
@@ -507,6 +530,7 @@ void EditorWindow::drawFrame() {
     showLayout();
     showValidation();
     showOpenDialog();
+    showDraftDialog();
     showUnsavedDialog();
     showSaveDialog();
     showPlaytestDialog();
@@ -669,6 +693,7 @@ void EditorWindow::showLayout() {
         }
     }
     ImGui::EndChild();
+    updateDraft();
     if (session_.mission()) {
         if (beginArea("information", ImVec2(mapWidth + line, top), ImVec2(panelWidth, height), true, background)) showInformation();
         ImGui::EndChild();
@@ -766,20 +791,38 @@ void EditorWindow::showInformation() {
         return;
     }
 
+    // An entity needs the whole panel
+    if (!draft_.entity()) {
+        showMissionProperties(*pMission);
+        ImGui::TextDisabled("Click an entity on the map");
+        return;
+    }
+    showSelection();
+}
+
+void EditorWindow::showMissionProperties(rs_knl::Mission &mission) {
     showHeading("Mission");
     if (beginProperties("mission")) {
         showProperty("Mission", std::to_string(session_.missionId()));
-        showProperty("Map", std::to_string(pMission->map()->id()));
-        showProperty("Characters", std::to_string(pMission->numPeds()));
-        showProperty("Vehicles", std::to_string(pMission->numVehicles()));
-        showProperty("Static objects", std::to_string(pMission->numStatics()));
-        showProperty("Weapon drops", std::to_string(pMission->numWeaponsOnGround()));
-        showProperty("Objectives", std::to_string(pMission->numObjectives()));
+        showProperty("Map", std::to_string(mission.map()->id()));
+        showProperty("Characters", std::to_string(mission.numPeds()));
+        showProperty("Vehicles", std::to_string(mission.numVehicles()));
+        showProperty("Static objects", std::to_string(mission.numStatics()));
+        showProperty("Weapon drops", std::to_string(mission.numWeaponsOnGround()));
+        showProperty("Objectives", std::to_string(mission.numObjectives()));
         ImGui::EndTable();
     }
-
     showHeading("Selection");
-    showSelectedEntity();
+}
+
+void EditorWindow::showSelection() {
+    showHeading("Selection");
+    const bool hasButtons = !draft_.fields().isEmpty();
+    // The buttons stay visible when the attributes do not fit in the panel
+    const float buttonsHeight = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
+    if (ImGui::BeginChild("selection", ImVec2(0.0f, hasButtons ? -buttonsHeight : 0.0f))) showSelectedEntity();
+    ImGui::EndChild();
+    if (hasButtons) showDraftButtons();
 }
 
 void EditorWindow::showToolHelp() {
@@ -917,21 +960,18 @@ void EditorWindow::showValidation() {
 }
 
 void EditorWindow::showSelectedEntity() {
-    rs_knl::ShootableMapObject *pEntity = pMapView_->selectedEntity();
-    if (!pEntity) {
-        ImGui::TextDisabled("Click an entity on the map");
-        return;
-    }
+    rs_knl::ShootableMapObject *pEntity = draft_.entity();
 
-    std::string weapons;
+    // The driver of a vehicle can not be clicked on the map
+    rs_knl::ShootableMapObject *pLinked = nullptr;
+    std::string vehicle;
     if (auto *pPed = dynamic_cast<rs_knl::PedInstance *>(pEntity)) {
         showText(std::format("{} #{}", describePed(*pPed), pPed->id()));
-        for (size_t i = 0; i < pPed->numWeapons(); ++i) {
-            if (i > 0) weapons += '\n';
-            weapons += pPed->weapon(i)->name();
-        }
-    } else if (dynamic_cast<rs_knl::Vehicle *>(pEntity)) {
-        showText(std::format("Vehicle #{}", pEntity->id()));
+        pLinked = pPed->inVehicle();
+        if (pLinked) vehicle = std::format("#{}", pLinked->id());
+    } else if (auto *pVehicle = dynamic_cast<rs_knl::Vehicle *>(pEntity)) {
+        showText(std::format("Vehicle #{}", pVehicle->id()));
+        pLinked = pVehicle->getDriver();
     } else if (auto *pWeapon = dynamic_cast<rs_knl::WeaponInstance *>(pEntity)) {
         showText(std::format("Weapon: {}", pWeapon->name()));
     } else {
@@ -939,11 +979,24 @@ void EditorWindow::showSelectedEntity() {
     }
     if (beginProperties("entity")) {
         showProperty("Tile", std::format("{}, {}, {}", pEntity->tileX(), pEntity->tileY(), pEntity->tileZ()));
-        showProperty("Health", std::format("{} / {}", pEntity->health(), pEntity->startHealth()));
-        if (!weapons.empty()) showProperty("Weapons", weapons);
+        if (!vehicle.empty()) showProperty("Vehicle", vehicle);
         ImGui::EndTable();
     }
     if (ImGui::Button("Center on Map")) pMapView_->centerOnEntity(pEntity);
+    if (pLinked) {
+        ImGui::SameLine();
+        if (ImGui::Button(vehicle.empty() ? "Select Driver" : "Select Vehicle")) pMapView_->setSelectedEntity(pLinked);
+    }
+
+    if (session_.mission()) showAttributeForm(draft_, *session_.mission(), hasAmericanRevolt_);
+}
+
+void EditorWindow::showDraftButtons() {
+    ImGui::BeginDisabled(!draft_.isModified());
+    if (primaryButton("Apply")) pMapView_->setAttributes(draft_.attributes());
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) draft_.discard();
+    ImGui::EndDisabled();
 }
 
 void EditorWindow::showStatusBar() {
@@ -967,6 +1020,27 @@ void EditorWindow::showStatusBar() {
     }
 }
 
+void EditorWindow::showDraftDialog() {
+    if (!beginDialog(kDraftDialog, mustShowDraftDialog_, error_.empty())) return;
+
+    showText("The new attributes of the selected entity are not applied.");
+    const bool isApplied = primaryButton("Apply");
+    ImGui::SameLine();
+    const bool isDiscarded = ImGui::Button("Discard");
+    ImGui::SameLine();
+    const bool isCanceled = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (isApplied || isDiscarded || isCanceled) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+
+    if (isApplied && pMapView_->setAttributes(draft_.attributes())) draft_.update(session_.mission());
+    if (isDiscarded) draft_.discard();
+    if (isApplied || isDiscarded || isCanceled) {
+        const auto action = std::exchange(draftAction_, nullptr);
+        // The attributes may have been refused
+        if (action && !isCanceled && !draft_.isModified()) action();
+    }
+}
+
 void EditorWindow::showUnsavedDialog() {
     if (!beginDialog(kUnsavedDialog, mustShowUnsavedDialog_, error_.empty())) return;
 
@@ -974,7 +1048,7 @@ void EditorWindow::showUnsavedDialog() {
     if (primaryButton("Save...")) {
         ImGui::CloseCurrentPopup();
         auto action = std::move(nextAction_);
-        startSaving(false);
+        openSaveDialog(false);
         nextAction_ = std::move(action);
     }
     ImGui::SameLine();

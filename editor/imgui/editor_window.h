@@ -34,6 +34,7 @@
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_video.h>
 
+#include "attribute_draft.h"
 #include "bitmap.h"
 #include "folder_dialog.h"
 #include "map_view.h"
@@ -100,24 +101,35 @@ private:
     //! Returns true if the user changed an option
     bool showPlacementOptions(rs_win_editor::EntityPlacement &placement);
     void showInformation();
+    void showMissionProperties(rs_knl::Mission &mission);
+    void showSelection();
     void showSelectedEntity();
+    //! The buttons under the attributes
+    void showDraftButtons();
     void showValidation();
     void showStatusBar();
     void showOpenDialog();
     void showSaveDialog();
     void showPlaytestDialog();
+    void showDraftDialog();
     void showUnsavedDialog();
     void showErrorDialog();
 
+    //! Makes the draft follow the selection, once the user agrees
+    void updateDraft();
+    //! Does something once the new attributes are applied or given up
+    void leaveDraft(std::function<void()> action);
     //! Does something that loses the changes which are not saved, once the user agrees
     void leaveMission(std::function<void()> action);
     void loadMission(int missionId);
     void startSaving(bool isSaveAs);
+    void openSaveDialog(bool isSaveAs);
     void save();
     //! Checks the game and the dialog of the desktop. Returns true if the window must be drawn.
     bool updateOtherWindows();
     //! Checks the mission, then starts the game or shows the mistakes
     void preparePlaytest();
+    void checkPlaytest();
     void startPlaytest();
     void updateTitle();
     TexturePtr createTexture(const rs_win_editor::Bitmap &image);
@@ -148,6 +160,11 @@ private:
     //! Some weapons only exist in this expansion
     bool hasAmericanRevolt_ = false;
 
+    //! The attributes of the selected entity
+    AttributeDraft draft_;
+    //! What to do after the dialog about the draft
+    std::function<void()> draftAction_;
+
     Playtest playtest_{ Playtest::findGame() };
     SaveForm saveForm_;
     //! For the folder of the save dialog
@@ -163,6 +180,7 @@ private:
     bool mustShowOpenDialog_ = false;
     bool mustShowSaveDialog_ = false;
     bool mustShowPlaytestDialog_ = false;
+    bool mustShowDraftDialog_ = false;
     bool mustShowUnsavedDialog_ = false;
     bool isRunning_ = true;
 };

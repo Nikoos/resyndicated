@@ -46,6 +46,8 @@ target_link_libraries(rs_imgui PUBLIC SDL3::SDL3)
 
 # Without user interface, so that the tests can use it
 add_library(rs_imgui_editor_core STATIC
+    attribute_draft.cpp
+    attribute_draft.h
     editing_scene.cpp
     editing_scene.h
     folder_dialog.cpp
@@ -69,6 +71,8 @@ add_custom_command(OUTPUT "${font_header}"
 
 add_executable(resynd_editor_imgui
     main.cpp
+    attribute_form.cpp
+    attribute_form.h
     editor_window.cpp
     editor_window.h
     icons.cpp
