@@ -25,11 +25,22 @@
 #include <cstring>
 #include <format>
 #include <algorithm>
+#include <memory>
 
 #include "rs-utils/io/file.h"
 #include "rs-utils/common.h"
 
 namespace rs_win_editor {
+
+namespace {
+
+// Layout of hblk01.dat: the offsets of the 6 parts of each tile, then the pixels of the parts
+constexpr int kTileIndexSize = 24;
+constexpr size_t kTileIndexTableSize = 256 * kTileIndexSize;
+constexpr int kSubTileRowLength = 20;
+constexpr size_t kSubTileSize = 16 * kSubTileRowLength;
+
+} // namespace
 
 static void unpackBlocks4(const uint8_t *data, uint8_t *pixels) {
     for (int j = 0; j < 4; ++j) {
@@ -117,20 +128,18 @@ bool TileRasterizer::setPalette(int paletteId) {
 
 bool TileRasterizer::load(int paletteId) {
     size_t blkSize = 0;
-    uint8_t *tilesData = rs_utl::File::loadOriginalFile("hblk01.dat", blkSize);
-    if (!tilesData) {
+    const std::unique_ptr<uint8_t[]> tilesData(rs_utl::File::loadOriginalFile("hblk01.dat", blkSize));
+    if (!tilesData || blkSize < kTileIndexTableSize) {
         return false;
     }
 
     size_t colSize = 0;
-    uint8_t *typesData = rs_utl::File::loadOriginalFile("col01.dat", colSize);
+    const std::unique_ptr<uint8_t[]> typesData(rs_utl::File::loadOriginalFile("col01.dat", colSize));
 
     const int kSubTileWidth = 32;
     const int kSubTileHeight = 16;
     const int kSubTilePerWidth = 2;
     const int kSubTilePerHeight = 3;
-    const int kTileIndexSize = 24;
-    const int kSubTileRowLength = 20;
 
     for (int id = 0; id < 256; ++id) {
         WinTile &tile = tiles_[id];
@@ -141,10 +150,14 @@ bool TileRasterizer::load(int paletteId) {
         int offset = id * kTileIndexSize;
         for (int i = 0; i < kSubTilePerWidth; ++i) {
             for (int j = 0; j < kSubTilePerHeight; ++j) {
-                int subTileOffset = rs_utl::READ_LE_INT32(tilesData + offset + (i * kSubTilePerHeight + j) * 4);
-                if (subTileOffset < 6144) continue;
+                int subTileOffset = rs_utl::READ_LE_INT32(tilesData.get() + offset + (i * kSubTilePerHeight + j) * 4);
+                // The offsets come from the file: skip the ones that point outside of the pixels
+                if (subTileOffset < static_cast<int>(kTileIndexTableSize) ||
+                    static_cast<size_t>(subTileOffset) + kSubTileSize > blkSize) {
+                    continue;
+                }
 
-                const uint8_t *subData = tilesData + subTileOffset;
+                const uint8_t *subData = tilesData.get() + subTileOffset;
                 int startY = j * kSubTileHeight;
                 int startX = i * kSubTileWidth;
 
@@ -165,9 +178,6 @@ bool TileRasterizer::load(int paletteId) {
             }
         }
     }
-
-    delete[] tilesData;
-    if (typesData) delete[] typesData;
 
     setPalette(paletteId);
     isLoaded_ = true;
