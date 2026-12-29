@@ -25,6 +25,8 @@ add_executable(test-editor
     missionvalidatortest.cpp
     briefingroundtriptest.cpp
     tilerasterizertest.cpp
+    mapscenetest.cpp
+    testfiles.h
 )
 
 target_link_libraries(test-editor PRIVATE
