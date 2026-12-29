@@ -41,7 +41,7 @@ ReSyndicated Editor runs natively on Windows (`resynd_editor.exe`) and on macOS 
 
 ### Native Editor (Linux)
 
-`resynd_editor_imgui` is the start of an editor based on SDL3 and Dear ImGui. For now it can edit the tiles of the map, move or delete entities, validate a mission and save it. It can not add entities, nor change their attributes, their routes, the objectives or the briefings: the rest of this guide describes the Win32 editor. See [`README.md`](README.md#building-from-source-linux) to build it.
+`resynd_editor_imgui` is the start of an editor based on SDL3 and Dear ImGui. For now it can edit the tiles of the map, place, move or delete entities, validate a mission and save it. It can not change the attributes of existing entities, their routes, the objectives or the briefings: the rest of this guide describes the Win32 editor. See [`README.md`](README.md#building-from-source-linux) to build it.
 
 | Option            | Argument   | Description                                                                 |
 |:----------------- |:----------:|:--------------------------------------------------------------------------- |
@@ -60,7 +60,8 @@ ReSyndicated Editor runs natively on Windows (`resynd_editor.exe`) and on macOS 
 | Entity tool                   | `V`, then click to select or drag to move               |
 | Tile tool                     | `T`, then click to select, drag to move, or `Ctrl`+drag to copy |
 | Pencil / Box Fill             | `P` / `B`, then drag to paint the tile chosen in the palette |
-| Automatic layer               | `Alt+L`: paint on top of the tile under the mouse       |
+| Place                         | `E`, then choose an entity and its options in the palette, and click on the map |
+| Automatic layer               | `Alt+L`: paint or place on top of the tile under the mouse |
 | Move the selection up / down  | `Shift+PgUp` `Shift+]` / `Shift+PgDn` `Shift+[`         |
 | Delete the selection          | `Del`                                                   |
 | Deselect                      | `Esc`                                                   |

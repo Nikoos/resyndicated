@@ -272,7 +272,7 @@ RESYND_DATA_DIR="/path/to/DATA" ctest --test-dir build/linux-release --output-on
 
 #### Running the editor on Linux
 
-A native editor based on SDL3 and Dear ImGui is in development. For now it can edit the tiles of the map, and move or delete entities. It is not part of the release archives:
+A native editor based on SDL3 and Dear ImGui is in development. For now it can edit the tiles of the map, and place, move or delete entities. It is not part of the release archives:
 
 ```sh
 ./build/linux-release/editor/resynd_editor_imgui
