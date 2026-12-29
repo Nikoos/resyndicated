@@ -134,11 +134,28 @@ namespace rs_utl {
         return fs::exists(confFullPath);
     }
 
+    fs::path File::resolveIgnoreCase(const fs::path &dir, const std::string &filename) {
+        const fs::path exact = dir / filename;
+        std::error_code ec;
+        if (fs::is_regular_file(exact, ec)) return exact;
+
+        auto sameLetter = [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); };
+        fs::directory_iterator it(dir.empty() ? fs::path(".") : dir, ec);
+        for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            const std::string name = it->path().filename().string();
+            if (std::equal(name.begin(), name.end(), filename.begin(), filename.end(), sameLetter) &&
+                fs::is_regular_file(it->path(), ec)) {
+                return dir / name;
+            }
+        }
+        return exact;
+    }
+
     /*!
     * The methods returns a string composed of the root path and given file name.
-    * No control is made on the result format or file existence.
+    * If the file exists with another letter case, the path of that file is returned.
     * \param filename The relative path to one of the original data files.
-    * \param uppercase If true, the resulting string will uppercased.
+    * \param uppercase If true, the file name is uppercased when no such file exists.
     */
     std::string File::getOriginalDataFullPath(const std::string& filename, bool uppercase) {
         std::string second_part = filename;
@@ -156,7 +173,7 @@ namespace rs_utl {
         }
 
 
-        return (dataPath_ / second_part).string();
+        return resolveIgnoreCase(dataPath_, second_part).string();
     }
 
     /*!
@@ -222,33 +239,31 @@ namespace rs_utl {
         fs::path pUpper = dir / upperName;
         fs::path pExact = dir / filename;
 
+        // On Linux, fopen() also opens directories, whose size is meaningless
+        auto openFile = [](const fs::path &path) -> FILE * {
+            std::error_code ec;
+            return fs::is_regular_file(path, ec) ? fopen(path.string().c_str(), "rb") : nullptr;
+        };
         FILE *fp = nullptr;
 
         // Preference Data Disk (-d / -D) superset assets first when loading core sprites/audio
         std::string alias = getDataDiskAlias(lowerName);
         if (!alias.empty() && alias.find("-d") != std::string::npos) {
-            std::string aliasUpper = alias;
-            std::transform(aliasUpper.begin(), aliasUpper.end(), aliasUpper.begin(), [](unsigned char c) {
-                return static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            });
-            fp = fopen((dir / alias).string().c_str(), "rb");
-            if (!fp) fp = fopen((dir / aliasUpper).string().c_str(), "rb");
+            fp = openFile(resolveIgnoreCase(dir, alias));
         }
 
         // Try primary requested filename (lower, upper, exact)
-        if (!fp) fp = fopen((dir / lowerName).string().c_str(), "rb");
-        if (!fp) fp = fopen((dir / upperName).string().c_str(), "rb");
-        if (!fp) fp = fopen((dir / filename).string().c_str(), "rb");
+        if (!fp) fp = openFile(dir / lowerName);
+        if (!fp) fp = openFile(dir / upperName);
+        if (!fp) fp = openFile(dir / filename);
 
         // Fallback to non-DataDisk alias if caller explicitly requested a -d filename but directory only has base
         if (!fp && !alias.empty()) {
-            std::string aliasUpper = alias;
-            std::transform(aliasUpper.begin(), aliasUpper.end(), aliasUpper.begin(), [](unsigned char c) {
-                return static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            });
-            fp = fopen((dir / alias).string().c_str(), "rb");
-            if (!fp) fp = fopen((dir / aliasUpper).string().c_str(), "rb");
+            fp = openFile(resolveIgnoreCase(dir, alias));
         }
+
+        // Last resort for mixed case names on case-sensitive filesystems
+        if (!fp) fp = openFile(resolveIgnoreCase(dir, filename));
 
         if (fp) {
             fseek(fp, 0, SEEK_END);
