@@ -25,6 +25,7 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -161,6 +162,8 @@ private:
     void drawEntityGrid(HDC hdc);
     void refreshEntityThumbnails();
     void cleanupEntityThumbnails();
+    void refreshTileThumbnails();
+    void cleanupTileThumbnails();
     void updateEntityTypeComboLabels();
 
     void markEntityDirty();
@@ -357,6 +360,7 @@ private:
     HBITMAP hBmpSearch_ = nullptr;
     HBITMAP hBmpTarget_ = nullptr;
     HBITMAP hWeaponIcons_[16] = { nullptr };
+    std::array<HBITMAP, 256> hTileThumbs_ = {};
     HFONT hFont_ = nullptr;
     HFONT hBoldFont_ = nullptr;
     HFONT hHeaderFont_ = nullptr;

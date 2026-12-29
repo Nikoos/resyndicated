@@ -73,6 +73,7 @@ set(WIN_EDITOR_SOURCES
     graphics/icon_manager.cpp
     graphics/sprite_rasterizer.cpp
     graphics/tile_rasterizer.cpp
+    graphics/win_bitmap.cpp
     views/art_panel.cpp
     views/main_window.cpp
     views/map_viewport.cpp
@@ -90,9 +91,11 @@ set(WIN_EDITOR_HEADERS
     dialogs/playtest_loadout_dialog.h
     dialogs/save_mission_as_dialog.h
     dialogs/ai_tactics_dialog.h
+    graphics/bitmap.h
     graphics/icon_manager.h
     graphics/sprite_rasterizer.h
     graphics/tile_rasterizer.h
+    graphics/win_bitmap.h
     views/art_panel.h
     views/main_window.h
     views/map_viewport.h

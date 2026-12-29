@@ -28,6 +28,7 @@
 #include "ai_tactics_dialog.h"
 #include "ai_tactics.h"
 #include "sprite_rasterizer.h"
+#include "win_bitmap.h"
 #include "core/editor_commands.h"
 #include "core/editor_config.h"
 
@@ -245,6 +246,7 @@ WinArtPanel::WinArtPanel() {
 }
 
 WinArtPanel::~WinArtPanel() {
+    cleanupTileThumbnails();
     cleanupEntityThumbnails();
     cleanupWeaponIcons();
     if (hFont_) { DeleteObject(hFont_); hFont_ = nullptr; }
@@ -344,6 +346,20 @@ const WinArtPanel::EntityItem* WinArtPanel::selectedEntityTemplateItem() const {
     return nullptr;
 }
 
+void WinArtPanel::refreshTileThumbnails() {
+    cleanupTileThumbnails();
+    for (size_t id = 0; id < hTileThumbs_.size(); ++id) {
+        hTileThumbs_[id] = createGdiBitmap(TileRasterizer::instance().createThumbnail(static_cast<uint8_t>(id)));
+    }
+}
+
+void WinArtPanel::cleanupTileThumbnails() {
+    for (HBITMAP &hThumb : hTileThumbs_) {
+        if (hThumb) DeleteObject(hThumb);
+        hThumb = nullptr;
+    }
+}
+
 void WinArtPanel::refreshEntityThumbnails() {
     cleanupEntityThumbnails();
     int thumbW = 64;
@@ -386,7 +402,7 @@ void WinArtPanel::refreshWeaponIcons() {
     bool hasAR = isAmericanRevoltAvailable();
     int numWeps = hasAR ? 16 : 14;
     for (int i = 0; i < numWeps && i < 16; ++i) {
-        hWeaponIcons_[i] = SpriteRasterizer::instance().createWeaponIconBitmap(kWeaponsList[i].type, 0, 0);
+        hWeaponIcons_[i] = createGdiBitmap(SpriteRasterizer::instance().createWeaponIcon(kWeaponsList[i].type, 0, 0));
     }
 }
 
@@ -430,7 +446,7 @@ HBITMAP WinArtPanel::getWeaponIcon(int index) const {
     if (index < 0 || index >= 16) return nullptr;
     if (!hWeaponIcons_[index]) {
         const_cast<WinArtPanel*>(this)->hWeaponIcons_[index] =
-            SpriteRasterizer::instance().createWeaponIconBitmap(kWeaponsList[index].type, 0, 0);
+            createGdiBitmap(SpriteRasterizer::instance().createWeaponIcon(kWeaponsList[index].type, 0, 0));
     }
     return hWeaponIcons_[index];
 }
@@ -3906,6 +3922,7 @@ void WinArtPanel::refreshPalette() {
     int oldTab = currentTab_;
     categoryTiles_ = TileRasterizer::instance().getTilesForCategory(currentCategory_);
     updateTileGridScroll();
+    refreshTileThumbnails();
     refreshEntityThumbnails();
     refreshWeaponIcons();
     if (!isAmericanRevoltAvailable()) {
@@ -6988,9 +7005,8 @@ void WinArtPanel::drawTileGrid(HDC hdc) {
         Rectangle(hdcMem, cellX, cellY, cellX + 66, cellY + 50);
 
         // Thumbnail
-        const WinTile &tile = TileRasterizer::instance().getTile(tid);
-        if (tile.hThumb) {
-            HBITMAP hOldThumb = static_cast<HBITMAP>(SelectObject(hdcThumb, tile.hThumb));
+        if (hTileThumbs_[tid]) {
+            HBITMAP hOldThumb = static_cast<HBITMAP>(SelectObject(hdcThumb, hTileThumbs_[tid]));
             BitBlt(hdcMem, cellX + 1, cellY + 1, 64, 48, hdcThumb, 0, 0, SRCCOPY);
             SelectObject(hdcThumb, hOldThumb);
         }

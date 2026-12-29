@@ -24,6 +24,7 @@
 #include "editor_config.h"
 #include "dialog_theme.h"
 #include "sprite_rasterizer.h"
+#include "win_bitmap.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -460,7 +461,7 @@ static void updateLogoPreviewUI(LoadoutDlgState *pState) {
     int logoId = std::clamp(pState->currentFactionLogo, 0, 39);
     int colorIdx = std::clamp(pState->currentFactionColor, 0, 7);
 
-    HBITMAP hNewBmp = SpriteRasterizer::instance().createLogoBitmap(logoId, colorIdx, 64, 64);
+    HBITMAP hNewBmp = createGdiBitmap(SpriteRasterizer::instance().createLogo(logoId, colorIdx, 64, 64));
     if (hNewBmp) {
         HBITMAP hOld = reinterpret_cast<HBITMAP>(SendMessageW(pState->hStaticLogoPreview, STM_SETIMAGE, IMAGE_BITMAP, reinterpret_cast<LPARAM>(hNewBmp)));
         if (hOld && hOld != hNewBmp) {

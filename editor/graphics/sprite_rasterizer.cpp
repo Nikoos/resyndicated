@@ -375,11 +375,11 @@ bool SpriteRasterizer::loadMenuSprites(bool forceReload) {
     return true;
 }
 
-HBITMAP SpriteRasterizer::createWeaponIconBitmap(int weaponType, int targetW, int targetH) const {
+Bitmap SpriteRasterizer::createWeaponIcon(int weaponType, int targetW, int targetH) const {
     if (!isLoaded_) {
         const_cast<SpriteRasterizer*>(this)->load();
     }
-    if (sprites_.empty()) return nullptr;
+    if (sprites_.empty()) return {};
 
     const auto &palette = TileRasterizer::instance().palette();
     if (palette[1] == 0) {
@@ -406,12 +406,12 @@ HBITMAP SpriteRasterizer::createWeaponIconBitmap(int weaponType, int targetW, in
         case rs_knl::Weapon::CloneShield:  spriteId = 1617; break;
 
         default:
-            return nullptr;
+            return {};
     }
 
-    if (spriteId < 0 || spriteId >= static_cast<int>(sprites_.size())) return nullptr;
+    if (spriteId < 0 || spriteId >= static_cast<int>(sprites_.size())) return {};
     const WinSprite &spr = sprites_[spriteId];
-    if (spr.width <= 1 || spr.height <= 1) return nullptr;
+    if (spr.width <= 1 || spr.height <= 1) return {};
 
     std::vector<uint32_t> iconPixels(32 * 32, 0x00000000);
     for (int y = 0; y < 32 && y < spr.height; ++y) {
@@ -503,25 +503,12 @@ HBITMAP SpriteRasterizer::createWeaponIconBitmap(int weaponType, int targetW, in
     int outW = (targetW > 0) ? targetW : 32;
     int outH = (targetH > 0) ? targetH : 32;
 
-    BITMAPINFO bmi = {};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = outW;
-    bmi.bmiHeader.biHeight = -outH; // top-down
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    HDC hdcScreen = GetDC(nullptr);
-    uint32_t *pBits = nullptr;
-    HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&pBits), nullptr, 0);
-    ReleaseDC(nullptr, hdcScreen);
-
-    if (!hBmp || !pBits) return nullptr;
+    Bitmap icon(outW, outH, 0x00000000);
+    uint32_t *pBits = icon.pixels.data();
 
     if (outW == 32 && outH == 32) {
         std::memcpy(pBits, iconPixels.data(), 32 * 32 * sizeof(uint32_t));
     } else {
-        std::fill(pBits, pBits + (outW * outH), 0x00000000);
         float scale = std::min(static_cast<float>(outW) / 32.0f, static_cast<float>(outH) / 32.0f);
         int drawW = std::clamp(static_cast<int>(32 * scale), 1, outW);
         int drawH = std::clamp(static_cast<int>(32 * scale), 1, outH);
@@ -539,7 +526,7 @@ HBITMAP SpriteRasterizer::createWeaponIconBitmap(int weaponType, int targetW, in
         }
     }
 
-    return hBmp;
+    return icon;
 }
 
 bool SpriteRasterizer::loadLogos() {
@@ -556,7 +543,7 @@ bool SpriteRasterizer::loadLogos() {
     return true;
 }
 
-HBITMAP SpriteRasterizer::createLogoBitmap(int logoId, int colorIdx, int targetW, int targetH) {
+Bitmap SpriteRasterizer::createLogo(int logoId, int colorIdx, int targetW, int targetH) {
     if (!isLogosLoaded_) {
         loadLogos();
     }
@@ -564,7 +551,7 @@ HBITMAP SpriteRasterizer::createLogoBitmap(int logoId, int colorIdx, int targetW
         loadMenuSprites();
     }
     if (logosData_.empty() || menuPaletteBgra_.empty()) {
-        return nullptr;
+        return {};
     }
 
     if (logoId < 0 || logoId >= 40) logoId = 0;
@@ -577,28 +564,14 @@ HBITMAP SpriteRasterizer::createLogoBitmap(int logoId, int colorIdx, int targetW
     int outW = (targetW > 0) ? targetW : 64;
     int outH = (targetH > 0) ? targetH : 64;
 
-    BITMAPINFO bmi = {};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = outW;
-    bmi.bmiHeader.biHeight = -outH; // top-down
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    HDC hdcScreen = GetDC(nullptr);
-    uint32_t *pBits = nullptr;
-    HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&pBits), nullptr, 0);
-    ReleaseDC(nullptr, hdcScreen);
-
-    if (!hBmp || !pBits) return nullptr;
-
     // Fill background with company color
-    std::fill(pBits, pBits + (outW * outH), bgColor);
+    Bitmap logo(outW, outH, bgColor);
+    uint32_t *pBits = logo.pixels.data();
 
     // Each logo is 32x32 = 1024 bytes
     const uint8_t *logoSrc = logosData_.data() + (logoId * 1024);
     if ((logoId + 1) * 1024 > static_cast<int>(logosData_.size())) {
-        return hBmp;
+        return logo;
     }
 
     float scaleX = static_cast<float>(outW) / 32.0f;
@@ -618,7 +591,7 @@ HBITMAP SpriteRasterizer::createLogoBitmap(int logoId, int colorIdx, int targetW
         }
     }
 
-    return hBmp;
+    return logo;
 }
 
 } // namespace rs_win_editor

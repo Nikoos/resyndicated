@@ -52,15 +52,6 @@ TileRasterizer& TileRasterizer::instance() {
     return s_instance;
 }
 
-TileRasterizer::~TileRasterizer() {
-    for (auto &t : tiles_) {
-        if (t.hThumb) {
-            DeleteObject(t.hThumb);
-            t.hThumb = nullptr;
-        }
-    }
-}
-
 bool TileRasterizer::setPalette(int paletteId) {
     if (paletteId < 1 || paletteId > 5) {
         paletteId = 1;
@@ -103,7 +94,7 @@ bool TileRasterizer::setPalette(int paletteId) {
         uint8_t g8 = (g << 2) | (g >> 4);
         uint8_t b8 = (b << 2) | (b >> 4);
 
-        // Win32 32-bit DIB pixel format: 0xAARRGGBB (where AA=0xFF for opaque)
+        // 32-bit pixel format: 0xAARRGGBB (where AA=0xFF for opaque)
         paletteBgra_[i] = 0xFF000000 | (static_cast<uint32_t>(r8) << 16) | (static_cast<uint32_t>(g8) << 8) | b8;
     }
 
@@ -121,7 +112,6 @@ bool TileRasterizer::setPalette(int paletteId) {
         }
     }
 
-    rebuildThumbnails();
     return true;
 }
 
@@ -184,44 +174,21 @@ bool TileRasterizer::load(int paletteId) {
     return true;
 }
 
-void TileRasterizer::rebuildThumbnails() {
-    HDC hdcScreen = GetDC(nullptr);
-
-    BITMAPINFO bmi = {};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = 64;
-    bmi.bmiHeader.biHeight = -48; // Top-down
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    for (auto &tile : tiles_) {
-        if (tile.hThumb) {
-            DeleteObject(tile.hThumb);
-            tile.hThumb = nullptr;
-        }
-
-        uint32_t *pBits = nullptr;
-        HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&pBits), nullptr, 0);
-        if (hBmp && pBits) {
-            // Render thumbnail with dark background for transparent areas
-            for (int i = 0; i < 64 * 48; ++i) {
-                uint32_t c = tile.bgra[i];
-                if ((c & 0xFF000000) != 0) {
-                    pBits[i] = c;
-                } else {
-                    // Checkered dark grey background for transparent pixels
-                    int x = i % 64;
-                    int y = i / 64;
-                    bool check = ((x / 8) + (y / 8)) % 2 == 0;
-                    pBits[i] = check ? 0xFF181C18 : 0xFF222822;
-                }
-            }
-            tile.hThumb = hBmp;
+Bitmap TileRasterizer::createThumbnail(uint8_t id) const {
+    Bitmap thumbnail(64, 48, 0);
+    for (int i = 0; i < 64 * 48; ++i) {
+        uint32_t c = tiles_[id].bgra[i];
+        if ((c & 0xFF000000) != 0) {
+            thumbnail.pixels[i] = c;
+        } else {
+            // Checkered dark grey background for transparent pixels
+            int x = i % 64;
+            int y = i / 64;
+            bool check = ((x / 8) + (y / 8)) % 2 == 0;
+            thumbnail.pixels[i] = check ? 0xFF181C18 : 0xFF222822;
         }
     }
-
-    ReleaseDC(nullptr, hdcScreen);
+    return thumbnail;
 }
 
 void TileRasterizer::drawTile(uint32_t *dst, int dstW, int dstH, uint8_t tileId, int x, int y) const {

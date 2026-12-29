@@ -23,11 +23,12 @@
 #ifndef EDITOR_TILE_RASTERIZER_H_
 #define EDITOR_TILE_RASTERIZER_H_
 
-#include <windows.h>
 #include <cstdint>
 #include <string>
 #include <vector>
 #include <array>
+
+#include "bitmap.h"
 
 namespace rs_win_editor {
 
@@ -47,13 +48,11 @@ struct WinTile {
     bool notAlpha = false;
     std::array<uint8_t, 64 * 48> pixels; // 0..15 palette indices, 255 = transparent
     std::array<uint32_t, 64 * 48> bgra;   // 32-bit BGRA (0x00000000 = transparent)
-    HBITMAP hThumb = nullptr;            // GDI 64x48 thumbnail for Art Panel
 };
 
 class TileRasterizer {
 public:
     static TileRasterizer& instance();
-    ~TileRasterizer();
 
     bool load(int paletteId = 1);
     bool setPalette(int paletteId);
@@ -68,6 +67,9 @@ public:
     void drawTileScaled(uint32_t *dst, int dstW, int dstH, uint8_t tileId, int x, int y, float scale) const;
     void drawTileScaledAlpha(uint32_t *dst, int dstW, int dstH, uint8_t tileId, int x, int y, float scale, uint8_t alpha = 160) const;
 
+    //! Returns a tile over a checkered background, for the tile palette
+    Bitmap createThumbnail(uint8_t id) const;
+
     TileCategory getTileCategory(uint8_t id) const;
     std::vector<uint8_t> getTilesForCategory(TileCategory cat) const;
     std::string getTileTypeName(uint8_t type) const;
@@ -75,7 +77,6 @@ public:
 
 private:
     TileRasterizer() = default;
-    void rebuildThumbnails();
 
 private:
     std::array<WinTile, 256> tiles_;

@@ -23,9 +23,10 @@
 #ifndef EDITOR_SPRITE_RASTERIZER_H_
 #define EDITOR_SPRITE_RASTERIZER_H_
 
-#include <windows.h>
 #include <cstdint>
 #include <vector>
+
+#include "bitmap.h"
 
 namespace rs_knl {
 class MapObject;
@@ -84,8 +85,8 @@ public:
     }
     size_t menuSpriteCount() const { return menuSprites_.size(); }
 
-    //! Creates a 32-bit ARGB HBITMAP for a weapon's small icon from mspr-0
-    HBITMAP createWeaponIconBitmap(int weaponType, int targetW, int targetH) const;
+    //! Draws a weapon's small icon, or returns an empty image if it has none
+    Bitmap createWeaponIcon(int weaponType, int targetW, int targetH) const;
 
     static void setPlayerFactionColor(uint8_t color) { s_playerFactionColor_ = color; }
     static uint8_t playerFactionColor() { return s_playerFactionColor_; }
@@ -93,7 +94,8 @@ public:
     //! Logo sprites (mlogos.dat) management
     bool loadLogos();
     bool hasLogos() const { return isLogosLoaded_; }
-    HBITMAP createLogoBitmap(int logoId, int colorIdx, int targetW = 64, int targetH = 64);
+    //! Draws a company logo, or returns an empty image if the logos are not available
+    Bitmap createLogo(int logoId, int colorIdx, int targetW = 64, int targetH = 64);
 
 private:
     SpriteRasterizer() = default;
