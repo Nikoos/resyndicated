@@ -23,7 +23,7 @@ ReSyndicated is a modern, open-source reimplementation of Bullfrog's classic cyb
   </tr>
 </table>
 
-The game runs natively on Windows, macOS and Linux. The editor runs natively on Windows and through Wine on macOS and Linux. A native mission viewer for Linux is in development.
+The game runs natively on Windows, macOS and Linux. The editor runs natively on Windows and through Wine on macOS and Linux. A native editor for Linux is in development.
 
 **Note:** ReSyndicated currently **requires the original game data files** (art, audio, map, mission assets). However, the long term goal of this project is to fully rebuild the original assets to make ReSyndicated no longer reliant on copyrighted files and to "remaster" the game with modern, high resolution graphics while retaining the original game's aesthetics, gameplay, storyline, and missions.
 
@@ -272,13 +272,13 @@ RESYND_DATA_DIR="/path/to/DATA" ctest --test-dir build/linux-release --output-on
 
 #### Running the editor on Linux
 
-A native editor based on SDL3 and Dear ImGui is in development. For now it can only **view** missions, and it is not part of the release archives:
+A native editor based on SDL3 and Dear ImGui is in development. For now it can edit the tiles of the map, and move or delete entities. It is not part of the release archives:
 
 ```sh
 ./build/linux-release/editor/resynd_editor_imgui
 ```
 
-See [EDITOR.md](EDITOR.md#native-mission-viewer-linux) for its options and controls. To leave it out of the build, configure with `-DBUILD_IMGUI_EDITOR=OFF`.
+It can overwrite mission files, so choose a working copy of the `DATA` folder. See [EDITOR.md](EDITOR.md#native-editor-linux) for its options and controls. To leave it out of the build, configure with `-DBUILD_IMGUI_EDITOR=OFF`.
 
 To edit missions, use the Win32 editor with Wine. Extract `ReSyndicated-<version>-win-x64.zip` from [Releases](https://github.com/mork009/resyndicated/releases/) and run `wine resynd_editor.exe` with the Wine package of your distribution.
 
