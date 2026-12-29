@@ -23,6 +23,7 @@
 #include "editor_window.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <stdexcept>
 #include <utility>
@@ -38,6 +39,7 @@
 #include "misc/cpp/imgui_stdlib.h"
 
 #include "sprite_rasterizer.h"
+#include "theme.h"
 #include "tile_rasterizer.h"
 #include "rs-engine/ui/settings_dialog.h"
 #include "rs-kernel/model/ped.h"
@@ -98,16 +100,18 @@ constexpr int kThumbnailHeight = 48;
 
 struct ToolButton {
     Tool tool;
-    const char *label;
+    Icon icon;
+    const char *name;
+    const char *key;
     const char *help;
 };
 
 constexpr ToolButton kTools[] = {
-    { Tool::SelectEntity, "Entity (V)", "Click to select, drag to move" },
-    { Tool::SelectTile, "Tile (T)", "Click to select, drag to move, hold Ctrl to copy" },
-    { Tool::Pencil, "Pencil (P)", "Click or drag to paint tiles" },
-    { Tool::BoxFill, "Box Fill (B)", "Drag to fill a rectangle of tiles" },
-    { Tool::Place, "Place (E)", "Click to add the entity chosen in the palette" },
+    { Tool::SelectEntity, Icon::Entity, "Entity", "V", "Click to select, drag to move" },
+    { Tool::SelectTile, Icon::Tile, "Tile", "T", "Click to select, drag to move, hold Ctrl to copy" },
+    { Tool::Pencil, Icon::Pencil, "Pencil", "P", "Click or drag to paint tiles" },
+    { Tool::BoxFill, Icon::BoxFill, "Box Fill", "B", "Drag to fill a rectangle of tiles" },
+    { Tool::Place, Icon::Place, "Place", "E", "Click to add the entity chosen in the palette" },
 };
 
 //! In the order of TileCategory
@@ -123,9 +127,6 @@ constexpr const char *kEntityKinds[] = { "Characters", "Vehicles", "Static objec
 constexpr const char *kFactions[] = {
     "Player", "1 - Blue", "2 - Orange", "3 - Yellow A", "4 - Yellow B", "5 - Purple", "6 - Grey", "7 - Cyan"
 };
-
-constexpr ImVec4 kErrorColor(1.0f, 0.4f, 0.4f, 1.0f);
-constexpr ImVec4 kWarningColor(1.0f, 0.8f, 0.3f, 1.0f);
 
 //! Shows text as it is: it must never be used as a format string
 void showText(const std::string &text) {
@@ -178,14 +179,55 @@ const rs_win_editor::ValidationIssue *showIssues(const ValidationReport &report)
     return pClicked;
 }
 
-//! Lays out the images of a palette in rows
+//! Names on the left and values on the right, until ImGui::EndTable()
+bool beginProperties(const char *id) {
+    return ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp);
+}
+
+void showProperty(const char *name, const std::string &value) {
+    ImGui::TableNextColumn();
+    ImGui::TextDisabled("%s", name);
+    ImGui::TableNextColumn();
+    showText(value);
+}
+
+//! Starts a part of the window, at a position in this window
+bool beginArea(const char *name, const ImVec2 &position, const ImVec2 &size, bool hasPadding, const ImVec4 &color) {
+    ImGui::SetCursorPos(position);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+    const bool isVisible = ImGui::BeginChild(name, size, hasPadding ? ImGuiChildFlags_AlwaysUseWindowPadding : ImGuiChildFlags_None,
+                                             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    return isVisible;
+}
+
+//! A vertical line between two groups of buttons
+void showToolbarSeparator() {
+    ImGui::SameLine();
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    const float height = ImGui::GetFrameHeight();
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(from.x, from.y + height * 0.2f), ImVec2(from.x, from.y + height * 0.8f),
+                                        ImGui::GetColorU32(ImGuiCol_Separator));
+    ImGui::Dummy(ImVec2(1.0f, height));
+    ImGui::SameLine();
+}
+
+//! Lays out the images of a palette in rows. It must be destroyed before the end of the window that contains it.
 class PaletteGrid {
 public:
     PaletteGrid() {
+        const float padding = std::floor(ImGui::GetFontSize() * 0.25f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding, padding));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(padding, padding));
         const ImGuiStyle &style = ImGui::GetStyle();
         const float step = size_.x + 2.0f * style.FramePadding.x + style.ItemSpacing.x;
         columns_ = std::max(static_cast<int>((ImGui::GetContentRegionAvail().x + style.ItemSpacing.x) / step), 1);
     }
+    ~PaletteGrid() { ImGui::PopStyleVar(2); }
+    PaletteGrid(const PaletteGrid &) = delete;
+    PaletteGrid &operator=(const PaletteGrid &) = delete;
 
     //! Returns true if the user clicked the image
     bool add(SDL_Texture *pTexture, const std::string &label, bool isSelected) {
@@ -200,7 +242,8 @@ public:
     }
 
 private:
-    const ImVec2 size_{ ImGui::GetFontSize() * 3.6f, ImGui::GetFontSize() * 2.7f };
+    //! The size of the pictures, at the usual size of the font
+    const ImVec2 size_{ ImGui::GetFontSize() * 4.0f, ImGui::GetFontSize() * 3.0f };
     int columns_ = 1;
     int count_ = 0;
 };
@@ -229,20 +272,16 @@ EditorWindow::EditorWindow(MissionSession &session) : session_(session) {
     if (!pRenderer_) {
         throw std::runtime_error(SDL_GetError());
     }
+    // Enough for the toolbar and the panel
+    SDL_SetWindowMinimumSize(pWindow_.get(), 800, 500);
     SDL_SetRenderVSync(pRenderer_.get(), 1);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     // Do not write imgui.ini in the current folder
     ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
-
     // The desktop scale, without the part that SDL already applies to the window
-    const float scale = SDL_GetWindowDisplayScale(pWindow_.get()) / SDL_GetWindowPixelDensity(pWindow_.get());
-    if (scale > 0.0f) {
-        ImGui::GetStyle().ScaleAllSizes(scale);
-        ImGui::GetStyle().FontScaleDpi = scale;
-    }
+    applyTheme(SDL_GetWindowDisplayScale(pWindow_.get()) / SDL_GetWindowPixelDensity(pWindow_.get()));
     ImGui_ImplSDL3_InitForSDLRenderer(pWindow_.get(), pRenderer_.get());
     ImGui_ImplSDLRenderer3_Init(pRenderer_.get());
 
@@ -564,41 +603,132 @@ void EditorWindow::showMenuBar() {
 
 void EditorWindow::showLayout() {
     const ImGuiViewport *pViewport = ImGui::GetMainViewport();
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const ImVec2 size = pViewport->WorkSize;
     ImGui::SetNextWindowPos(pViewport->WorkPos);
-    ImGui::SetNextWindowSize(pViewport->WorkSize);
+    ImGui::SetNextWindowSize(size);
+    // The background of this window is the line that separates its parts
+    const ImVec4 background = style.Colors[ImGuiCol_WindowBg];
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, style.Colors[ImGuiCol_Border]);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::Begin("layout", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
 
-    const float statusHeight = ImGui::GetFrameHeightWithSpacing();
-    const float panelWidth = ImGui::GetFontSize() * 18.0f;
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float line = 1.0f;
+    const float toolbarHeight = ImGui::GetFrameHeight() + 2.0f * style.ItemSpacing.y;
+    const float statusHeight = ImGui::GetTextLineHeight() + 2.0f * style.ItemSpacing.y;
+    const float panelWidth = session_.mission() ? std::floor(ImGui::GetFontSize() * 18.0f) : 0.0f;
+    const float top = line + toolbarHeight + line;
+    const float height = std::max(size.y - top - line - statusHeight, 1.0f);
+    const float mapWidth = std::max(size.x - (panelWidth > 0.0f ? panelWidth + line : 0.0f), 1.0f);
 
-    if (ImGui::BeginChild("map", ImVec2(-(panelWidth + spacing), -statusHeight), ImGuiChildFlags_None,
-                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, style.ItemSpacing);
+    if (beginArea("toolbar", ImVec2(0.0f, line), ImVec2(size.x, toolbarHeight), true, background)) showToolbar();
+    ImGui::EndChild();
+    if (beginArea("status", ImVec2(0.0f, size.y - statusHeight), ImVec2(size.x, statusHeight), true, background)) showStatusBar();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+
+    if (beginArea("map", ImVec2(0.0f, top), ImVec2(mapWidth, height), false, background)) {
         if (session_.mission()) {
             pMapView_->show();
             if (std::string problem = pMapView_->takeProblem(); !problem.empty()) error_ = std::move(problem);
         } else {
-            showText(session_.isDataLoaded() ? "Use File > Open Mission (Ctrl+O) to begin."
-                                             : "Use File > Data Folder (Ctrl+,) to choose the original game data.");
+            showWelcome();
         }
     }
     ImGui::EndChild();
-    ImGui::SameLine();
-    if (ImGui::BeginChild("information", ImVec2(0.0f, -statusHeight), ImGuiChildFlags_Borders)) {
-        showInformation();
+    if (session_.mission()) {
+        if (beginArea("information", ImVec2(mapWidth + line, top), ImVec2(panelWidth, height), true, background)) showInformation();
+        ImGui::EndChild();
     }
-    ImGui::EndChild();
-
-    showStatusBar();
     ImGui::End();
+}
+
+void EditorWindow::showWelcome() {
+    const bool isDataLoaded = session_.isDataLoaded();
+    const char *title = "ReSyndicated Editor";
+    const char *help = isDataLoaded ? "Open a mission to begin." : "Choose the DATA folder of the original game to begin.";
+    const char *button = isDataLoaded ? "Open Mission..." : "Choose Data Folder...";
+    const float titleSize = ImGui::GetStyle().FontSizeBase * 1.75f;
+    const float width = ImGui::GetContentRegionAvail().x;
+    auto center = [width](float itemWidth) { ImGui::SetCursorPosX(std::max((width - itemWidth) / 2.0f, 0.0f)); };
+
+    ImGui::SetCursorPosY(ImGui::GetContentRegionAvail().y * 0.38f);
+    ImGui::PushFont(nullptr, titleSize);
+    center(ImGui::CalcTextSize(title).x);
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+    center(ImGui::CalcTextSize(help).x);
+    ImGui::TextDisabled("%s", help);
+    ImGui::Spacing();
+    center(primaryButtonWidth(button));
+    if (primaryButton(button, Icon::Open)) {
+        if (isDataLoaded) {
+            mustShowOpenDialog_ = true;
+        } else {
+            leaveMission([this]() { chooseDataFolder(); });
+        }
+    }
+}
+
+void EditorWindow::showToolbar() {
+    const bool hasMission = session_.mission() != nullptr;
+    const auto &commands = session_.commands();
+
+    ImGui::BeginDisabled(!session_.isDataLoaded());
+    if (iconButton("open", Icon::Open, "Open Mission (Ctrl+O)")) mustShowOpenDialog_ = true;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!hasMission);
+    if (iconButton("save", Icon::Save, "Save Mission (Ctrl+S)")) startSaving(false);
+
+    showToolbarSeparator();
+    ImGui::BeginDisabled(!commands.canUndo());
+    if (iconButton("undo", Icon::Undo, std::format("Undo {} (Ctrl+Z)", commands.getUndoDescription()).c_str())) pMapView_->undo();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!commands.canRedo());
+    if (iconButton("redo", Icon::Redo, std::format("Redo {} (Ctrl+Y)", commands.getRedoDescription()).c_str())) pMapView_->redo();
+    ImGui::EndDisabled();
+
+    showToolbarSeparator();
+    for (const ToolButton &button : kTools) {
+        const std::string tooltip = std::format("{} ({})\n{}", button.name, button.key, button.help);
+        if (iconButton(button.name, button.icon, tooltip.c_str(), hasMission && pMapView_->tool() == button.tool)) {
+            pMapView_->setTool(button.tool);
+        }
+        ImGui::SameLine();
+    }
+
+    showToolbarSeparator();
+    if (iconButton("slice", Icon::Slice, "Slice View (Z)", hasMission && pMapView_->isSliceView())) {
+        pMapView_->setSliceView(!pMapView_->isSliceView());
+    }
+    ImGui::SameLine();
+    if (iconButton("center", Icon::Center, "Center on Player's Agents (Home)")) pMapView_->centerOnSquadSpawn();
+    ImGui::SameLine();
+    if (iconButton("zoom_out", Icon::ZoomOut, "Zoom Out (-)")) pMapView_->zoomOut();
+    ImGui::SameLine();
+    if (iconButton("zoom_in", Icon::ZoomIn, "Zoom In (+)")) pMapView_->zoomIn();
+
+    const char *test = "Test";
+    ImGui::SameLine(ImGui::GetWindowWidth() - primaryButtonWidth(test) - ImGui::GetStyle().WindowPadding.x);
+    ImGui::BeginDisabled(playtest_.isRunning());
+    if (primaryButton(test, Icon::Play)) preparePlaytest();
+    ImGui::SetItemTooltip("Test the mission in the game (F5)");
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
 }
 
 void EditorWindow::showInformation() {
     rs_knl::Mission *pMission = session_.mission();
     if (!pMission) return;
 
-    showTools();
+    showToolHelp();
     if (pMapView_->tool() == Tool::Place) {
         showEntityPalette();
         return;
@@ -608,32 +738,35 @@ void EditorWindow::showInformation() {
         return;
     }
 
-    ImGui::SeparatorText("Mission");
-    showText(std::format("Mission: {}", session_.missionId()));
-    showText(std::format("Map: {}", pMission->map()->id()));
-    showText(std::format("Characters: {}", pMission->numPeds()));
-    showText(std::format("Vehicles: {}", pMission->numVehicles()));
-    showText(std::format("Static objects: {}", pMission->numStatics()));
-    showText(std::format("Weapon drops: {}", pMission->numWeaponsOnGround()));
-    showText(std::format("Objectives: {}", pMission->numObjectives()));
+    showHeading("Mission");
+    if (beginProperties("mission")) {
+        showProperty("Mission", std::to_string(session_.missionId()));
+        showProperty("Map", std::to_string(pMission->map()->id()));
+        showProperty("Characters", std::to_string(pMission->numPeds()));
+        showProperty("Vehicles", std::to_string(pMission->numVehicles()));
+        showProperty("Static objects", std::to_string(pMission->numStatics()));
+        showProperty("Weapon drops", std::to_string(pMission->numWeaponsOnGround()));
+        showProperty("Objectives", std::to_string(pMission->numObjectives()));
+        ImGui::EndTable();
+    }
 
-    ImGui::SeparatorText("Selection");
+    showHeading("Selection");
     showSelectedEntity();
 }
 
-void EditorWindow::showTools() {
-    ImGui::SeparatorText("Tools");
-    int column = 0;
+void EditorWindow::showToolHelp() {
     for (const ToolButton &button : kTools) {
-        if (column++ % 2 != 0) ImGui::SameLine(ImGui::GetContentRegionAvail().x / 2.0f);
-        if (ImGui::RadioButton(button.label, pMapView_->tool() == button.tool)) pMapView_->setTool(button.tool);
-        ImGui::SetItemTooltip("%s", button.help);
+        if (pMapView_->tool() != button.tool) continue;
+        ImGui::TextUnformatted(button.name);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", button.help);
+        ImGui::PopTextWrapPos();
     }
 }
 
 void EditorWindow::showTilePalette() {
     TileRasterizer &tiles = TileRasterizer::instance();
-    ImGui::SeparatorText("Tiles");
+    showHeading("Tiles");
     if (pMapView_->hasSelectedTile()) {
         const rs_knl::TilePoint &tile = pMapView_->selectedTile();
         showText(std::format("Selected: {}, {}, {}", tile.tx, tile.ty, tile.tz));
@@ -644,19 +777,15 @@ void EditorWindow::showTilePalette() {
 
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::Combo("##category", &tileCategory_, kTileCategories, IM_ARRAYSIZE(kTileCategories));
-    if (!ImGui::BeginChild("tiles")) {
-        ImGui::EndChild();
-        return;
-    }
-
-    const std::vector<uint8_t> ids = tiles.getTilesForCategory(static_cast<TileCategory>(tileCategory_));
-    PaletteGrid grid;
-    for (const uint8_t id : ids) {
-        const std::string label = std::format("#{:03} {}", id, tiles.getTileTypeName(tiles.getTile(id).type));
-        if (grid.add(tileTexture(id), label, id == brush)) {
-            // Choosing a tile means that it is about to be painted
-            if (!pMapView_->isPaintingTool()) pMapView_->setTool(Tool::Pencil);
-            pMapView_->setBrush(id);
+    if (ImGui::BeginChild("tiles")) {
+        PaletteGrid grid;
+        for (const uint8_t id : tiles.getTilesForCategory(static_cast<TileCategory>(tileCategory_))) {
+            const std::string label = std::format("#{:03} {}", id, tiles.getTileTypeName(tiles.getTile(id).type));
+            if (grid.add(tileTexture(id), label, id == brush)) {
+                // Choosing a tile means that it is about to be painted
+                if (!pMapView_->isPaintingTool()) pMapView_->setTool(Tool::Pencil);
+                pMapView_->setBrush(id);
+            }
         }
     }
     ImGui::EndChild();
@@ -664,7 +793,7 @@ void EditorWindow::showTilePalette() {
 
 void EditorWindow::showEntityPalette() {
     EntityPlacement placement = pMapView_->placement();
-    ImGui::SeparatorText("New entity");
+    showHeading("New entity");
     if (placement.pTemplate) {
         showText(placement.pTemplate->name);
         if (showPlacementOptions(placement)) pMapView_->setPlacement(placement);
@@ -672,7 +801,7 @@ void EditorWindow::showEntityPalette() {
         ImGui::TextDisabled("Choose what to place");
     }
 
-    ImGui::SeparatorText("Entities");
+    showHeading("Entities");
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::Combo("##kind", &entityKind_, kEntityKinds, IM_ARRAYSIZE(kEntityKinds));
     if (ImGui::BeginChild("entities")) {
@@ -699,6 +828,8 @@ bool EditorWindow::showPlacementOptions(EntityPlacement &placement) {
     bool hasChanged = false;
 
     const std::vector<OrientationChoice> orientations = rs_win_editor::placementOrientations(entity);
+    // The names of the options are on the right
+    ImGui::PushItemWidth(-ImGui::GetFontSize() * 4.5f);
     if (!orientations.empty()) {
         const auto it = std::find_if(orientations.begin(), orientations.end(),
                                      [&](const OrientationChoice &choice) { return choice.value == placement.orientation; });
@@ -736,12 +867,14 @@ bool EditorWindow::showPlacementOptions(EntityPlacement &placement) {
         }
         ImGui::EndCombo();
     }
+    ImGui::PopItemWidth();
     return hasChanged;
 }
 
 void EditorWindow::showValidation() {
     if (!isValidationOpen_) return;
 
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 36.0f, ImGui::GetFontSize() * 20.0f), ImGuiCond_Appearing);
     if (ImGui::Begin("Validation", &isValidationOpen_, ImGuiWindowFlags_NoCollapse)) {
         if (ImGui::Button("Check again")) report_ = session_.validate();
@@ -762,11 +895,12 @@ void EditorWindow::showSelectedEntity() {
         return;
     }
 
+    std::string weapons;
     if (auto *pPed = dynamic_cast<rs_knl::PedInstance *>(pEntity)) {
         showText(std::format("{} #{}", describePed(*pPed), pPed->id()));
         for (size_t i = 0; i < pPed->numWeapons(); ++i) {
-            ImGui::Bullet();
-            showText(pPed->weapon(i)->name());
+            if (i > 0) weapons += '\n';
+            weapons += pPed->weapon(i)->name();
         }
     } else if (dynamic_cast<rs_knl::Vehicle *>(pEntity)) {
         showText(std::format("Vehicle #{}", pEntity->id()));
@@ -775,9 +909,13 @@ void EditorWindow::showSelectedEntity() {
     } else {
         showText(std::format("Static object #{}", pEntity->id()));
     }
-    showText(std::format("Tile: {}, {}, {}", pEntity->tileX(), pEntity->tileY(), pEntity->tileZ()));
-    showText(std::format("Health: {} / {}", pEntity->health(), pEntity->startHealth()));
-    if (ImGui::Button("Center")) pMapView_->centerOnEntity(pEntity);
+    if (beginProperties("entity")) {
+        showProperty("Tile", std::format("{}, {}, {}", pEntity->tileX(), pEntity->tileY(), pEntity->tileZ()));
+        showProperty("Health", std::format("{} / {}", pEntity->health(), pEntity->startHealth()));
+        if (!weapons.empty()) showProperty("Weapons", weapons);
+        ImGui::EndTable();
+    }
+    if (ImGui::Button("Center on Map")) pMapView_->centerOnEntity(pEntity);
 }
 
 void EditorWindow::showStatusBar() {
@@ -791,16 +929,21 @@ void EditorWindow::showStatusBar() {
         const rs_knl::TilePoint &tile = pMapView_->target();
         text += std::format("   TX:{:02} TY:{:02} TZ:{:02}", tile.tx, tile.ty, tile.tz);
     }
-    if (playtest_.isRunning()) text += "   The game is running";
-    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     showText(text);
+    ImGui::PopStyleColor();
+    if (playtest_.isRunning()) {
+        const char *running = "The game is running";
+        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(running).x - ImGui::GetStyle().WindowPadding.x);
+        ImGui::TextColored(kSuccessColor, "%s", running);
+    }
 }
 
 void EditorWindow::showUnsavedDialog() {
     if (!beginDialog(kUnsavedDialog, mustShowUnsavedDialog_, error_.empty())) return;
 
     showText(std::format("Mission {} has changes that are not saved.", session_.missionId()));
-    if (ImGui::Button("Save...")) {
+    if (primaryButton("Save...")) {
         ImGui::CloseCurrentPopup();
         auto action = std::move(nextAction_);
         startSaving(false);
@@ -835,7 +978,7 @@ void EditorWindow::showSaveDialog() {
     }
 
     const SavePlan &plan = saveForm_.plan;
-    ImGui::SeparatorText("Files");
+    showHeading("Files");
     for (const SavePlan::File &file : plan.files) {
         const std::string name = file.path.filename().string();
         if (file.exists) {
@@ -852,7 +995,7 @@ void EditorWindow::showSaveDialog() {
     if (!plan.problem.empty()) showColoredText(kErrorColor, plan.problem);
 
     if (saveForm_.report.hasIssues()) {
-        ImGui::SeparatorText("Validation");
+        showHeading("Validation");
         if (ImGui::BeginChild("issues", ImVec2(width, ImGui::GetFontSize() * 10.0f), ImGuiChildFlags_Borders)) {
             showIssues(saveForm_.report);
         }
@@ -861,7 +1004,7 @@ void EditorWindow::showSaveDialog() {
 
     ImGui::Separator();
     ImGui::BeginDisabled(!plan.problem.empty());
-    const bool isConfirmed = ImGui::Button(saveForm_.report.hasIssues() ? "Save anyway" : "Save");
+    const bool isConfirmed = primaryButton(saveForm_.report.hasIssues() ? "Save anyway" : "Save");
     ImGui::EndDisabled();
     ImGui::SameLine();
     const bool isCanceled = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
@@ -889,7 +1032,7 @@ void EditorWindow::showPlaytestDialog() {
 
     bool isConfirmed = false;
     if (!hasErrors) {
-        isConfirmed = ImGui::Button("Test anyway");
+        isConfirmed = primaryButton("Test anyway");
         ImGui::SameLine();
     }
     const bool isClosed = ImGui::Button(hasErrors ? "Close" : "Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
@@ -928,7 +1071,7 @@ void EditorWindow::showErrorDialog() {
     if (!ImGui::BeginPopupModal(kErrorDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
     showText(error_);
-    if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    if (primaryButton("OK") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         error_.clear();
         ImGui::CloseCurrentPopup();
     }

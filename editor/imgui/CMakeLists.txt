@@ -56,13 +56,28 @@ add_library(rs_imgui_editor_core STATIC
 target_include_directories(rs_imgui_editor_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rs_imgui_editor_core PUBLIC rs_editor_core PRIVATE resynd_warnings SDL3::SDL3)
 
+# The font comes with Dear ImGui, which also has the tool to put it in the program
+add_executable(rs_font_to_header ${imgui_SOURCE_DIR}/misc/fonts/binary_to_compressed_c.cpp)
+set(font_header "${CMAKE_CURRENT_BINARY_DIR}/fonts/roboto_medium.h")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fonts")
+add_custom_command(OUTPUT "${font_header}"
+    COMMAND rs_font_to_header -u8 "${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf" roboto_medium > "${font_header}"
+    DEPENDS rs_font_to_header "${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf"
+    VERBATIM)
+
 add_executable(resynd_editor_imgui
     main.cpp
     editor_window.cpp
     editor_window.h
+    icons.cpp
+    icons.h
     map_view.cpp
     map_view.h
+    theme.cpp
+    theme.h
+    "${font_header}"
 )
+target_include_directories(resynd_editor_imgui SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/fonts")
 target_link_libraries(resynd_editor_imgui PRIVATE resynd_warnings rs_imgui_editor_core rs_imgui)
 # The bundled data is copied there
 set_target_properties(resynd_editor_imgui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/editor")

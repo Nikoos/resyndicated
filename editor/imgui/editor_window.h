@@ -88,7 +88,11 @@ private:
     void handleShortcuts();
     void showMenuBar();
     void showLayout();
-    void showTools();
+    //! What to do when there is no mission
+    void showWelcome();
+    void showToolbar();
+    //! Explains the current tool
+    void showToolHelp();
     void showTilePalette();
     void showEntityPalette();
     //! Returns true if the user changed an option
