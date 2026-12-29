@@ -25,6 +25,7 @@ add_executable(test-editor
     missionvalidatortest.cpp
     briefingroundtriptest.cpp
     tilerasterizertest.cpp
+    entityplacementtest.cpp
     mapscenetest.cpp
     smallmission.h
     testfiles.h

@@ -316,6 +316,8 @@ public:
     bool undo() override;
     std::string description() const override;
 
+    rs_knl::WeaponInstance* getSpawnedWeapon() const { return pSpawnedWeapon_; }
+
 private:
     rs_knl::Mission *pMission_;
     rs_knl::Weapon::WeaponType wType_;

@@ -25,6 +25,8 @@ add_library(rs_editor_core STATIC
     core/briefing_io.h
     core/editor_commands.cpp
     core/editor_commands.h
+    core/entity_placement.cpp
+    core/entity_placement.h
     core/entity_removal.cpp
     core/entity_removal.h
     core/entity_templates.cpp
