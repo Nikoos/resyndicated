@@ -41,7 +41,7 @@ ReSyndicated Editor runs natively on Windows (`resynd_editor.exe`) and on macOS 
 
 ### Native Editor (Linux)
 
-`resynd_editor_imgui` is the start of an editor based on SDL3 and Dear ImGui. For now it can edit the tiles of the map, place, move or delete entities, validate a mission, test it in the game and save it. It can not change the attributes of existing entities, their routes, the objectives or the briefings: the rest of this guide describes the Win32 editor. See [`README.md`](README.md#building-from-source-linux) to build it.
+`resynd_editor_imgui` is the start of an editor based on SDL3 and Dear ImGui. For now it can edit the tiles of the map, place, move, change or delete entities, validate a mission, test it in the game and save it. It can not change the routes, the objectives, the properties of the enemy factions or the briefings: the rest of this guide describes the Win32 editor. See [`README.md`](README.md#building-from-source-linux) to build it.
 
 | Option            | Argument   | Description                                                                 |
 |:----------------- |:----------:|:--------------------------------------------------------------------------- |
@@ -61,6 +61,7 @@ The toolbar has buttons for the most common actions, and their tooltips give the
 | Center on the player's agents | `Home`                                                  |
 | Entity tool                   | `V`, then click to select or drag to move               |
 | Tile tool                     | `T`, then click to select, drag to move, or `Ctrl`+drag to copy |
+| Change the selected entity    | Choose its new attributes in the panel, then `Apply` or `Cancel` |
 | Pencil / Box Fill             | `P` / `B`, then drag to paint the tile chosen in the palette |
 | Place                         | `E`, then choose an entity and its options in the palette, and click on the map |
 | Automatic layer               | `Alt+L`: paint or place on top of the tile under the mouse |
@@ -71,6 +72,8 @@ The toolbar has buttons for the most common actions, and their tooltips give the
 | Test the mission in the game  | `F5`                                                    |
 | Save                          | `Ctrl+S`, or `File -> Save As...` for another number or folder (`Folder...` opens the dialog of the desktop) |
 | Quit                          | `Ctrl+Q`                                                |
+
+**The attributes only change when you click `Apply`**, in one step of the history. If you select something else, save or test before that, the editor asks what to do with them. The panel only shows what the mission file can hold for this kind of entity. For example, static objects have no health there, and the weapons of an enemy agent come from its faction. The driver of a vehicle can not be clicked on the map: select the vehicle, then use `Select Driver`. Choose `None` as the driver to put the current one on the street.
 
 **Saving replaces the files of the mission**, so work on a copy of your original `DATA` folder. The save dialog first lists the files that will be replaced, the other missions that use the same map, and the mistakes found by the validation. The map is only written if it changed. `Save As...` also copies the briefings.
 
