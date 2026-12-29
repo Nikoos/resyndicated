@@ -23,6 +23,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
+#include <cstddef>
+#include <vector>
+
 #include "editor_commands.h"
 #include "ai_tactics.h"
 #include "testcase.h"
@@ -864,6 +868,10 @@ struct CommandsFixture {
         pMissionMgr->setMission(m);
         if (mustBuildGraph) REQUIRE(m->buildNavigationGraph());
     }
+    ~CommandsFixture() {
+        stack.clear();
+        pMissionMgr->destroyMission();
+    }
 
     template <class Command, class... Args>
     bool run(Args &&...args) {
@@ -1003,6 +1011,42 @@ TEST_CASE("Undoing a removal gives the same object back", "[editor][commands][re
         CHECK(pWeapon->position().ox == 30);
     }
 
+    SECTION("Vehicle and weapon which are the targets of objectives") {
+        rs_knl::Vehicle *pCar = m->vehicle(0);
+        REQUIRE(f.run<rs_win_editor::SpawnWeaponCommand>(m, rs_knl::Weapon::Minigun, TilePoint(20, 20, 1)));
+        rs_knl::WeaponInstance *pWeapon = m->weaponOnGround(m->numWeaponsOnGround() - 1);
+        m->addObjective(new rs_knl::ObjDestroyVehicle(pCar));
+        m->addObjective(new rs_knl::ObjTakeWeapon(pWeapon));
+        auto target = [m](size_t fromEnd) {
+            return static_cast<rs_knl::TargetObjective *>(m->objective(m->numObjectives() - fromEnd))->target();
+        };
+        REQUIRE(f.run<rs_win_editor::DeleteVehicleCommand>(m, pCar));
+        REQUIRE(f.run<rs_win_editor::DeleteWeaponCommand>(m, pWeapon));
+        CHECK(target(2) == nullptr);
+        CHECK(target(1) == nullptr);
+        REQUIRE(f.stack.undo());
+        REQUIRE(f.stack.undo());
+        CHECK(target(2) == pCar);
+        CHECK(target(1) == pWeapon);
+    }
+
+    SECTION("Agent of the player created again") {
+        REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, m->ped(1)));
+        const TilePoint position(20, 21, 1, 30, 40);
+        REQUIRE(f.run<rs_win_editor::SpawnPedCommand>(m, rs_knl::PedInstance::kPedTypeAgent, position, uint8_t(64), uint16_t(0),
+                                                      uint8_t(0), 0, true, 1));
+        rs_knl::PedInstance *pAgent = m->getSquad()->member(1);
+        REQUIRE(pAgent != nullptr);
+        REQUIRE(f.stack.undo());
+        CHECK(m->getSquad()->member(1) == nullptr);
+        CHECK(m->getSquadSpawnPoint(1).tx == -1);
+        REQUIRE(f.stack.redo());
+        CHECK(m->getSquad()->member(1) == pAgent);
+        CHECK(m->getSquadSpawnPoint(1).tx == position.tx);
+        CHECK(m->getSquadSpawnPoint(1).ty == position.ty);
+        CHECK(m->getSquadSpawnPoint(1).ox == position.ox);
+    }
+
     SECTION("Target of an objective") {
         rs_knl::PedInstance *pPed = m->ped(9);
         m->addObjective(new rs_knl::ObjAssassinate(pPed));
@@ -1071,6 +1115,40 @@ TEST_CASE("The routes follow the right ped after a removal", "[editor][commands]
     REQUIRE(f.stack.undo());
     REQUIRE(pWalker->scriptSteps().size() == 1);
     CHECK(pWalker->scriptSteps()[0].targetEntityId == static_cast<int>(last - 1));
+}
+
+TEST_CASE("A removed door lets the peds pass until it is back", "[editor][commands][requires-data]") {
+    CommandsFixture f(19);
+    rs_knl::Mission *m = f.m;
+    rs_knl::LargeDoor *pDoor = nullptr;
+    for (size_t i = 0; i < m->numStatics() && !pDoor; ++i) {
+        auto *pCandidate = dynamic_cast<rs_knl::LargeDoor *>(m->statics(i));
+        if (pCandidate && !pCandidate->coveredTiles().empty()) pDoor = pCandidate;
+    }
+    REQUIRE(pDoor != nullptr);
+    const std::vector<int> covered = pDoor->coveredTiles();
+    auto numWalkable = [&]() {
+        return std::count_if(covered.begin(), covered.end(), [m](int index) { return m->isTileReachable(index); });
+    };
+    REQUIRE(numWalkable() == 0);
+
+    REQUIRE(f.run<rs_win_editor::DeleteStaticCommand>(m, pDoor));
+    CHECK(numWalkable() == static_cast<std::ptrdiff_t>(covered.size()));
+
+    SECTION("Undone") {
+        REQUIRE(f.stack.undo());
+        CHECK(numWalkable() == 0);
+        CHECK(pDoor->coveredTiles() == covered);
+    }
+    SECTION("Undone after the ways were computed again") {
+        REQUIRE(m->buildNavigationGraph());
+        REQUIRE(f.stack.undo());
+        CHECK(numWalkable() == 0);
+    }
+    SECTION("Destroyed after the mission") {
+        f.pMissionMgr->destroyMission();
+        f.stack.clear();
+    }
 }
 
 TEST_CASE("The command stack knows if the mission is saved", "[editor][commands]") {

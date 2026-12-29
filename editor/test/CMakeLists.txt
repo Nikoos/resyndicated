@@ -39,7 +39,7 @@ add_dependencies(test-editor bundle_resynd_data)
 
 # Only when the Dear ImGui editor is built
 if(TARGET rs_imgui_editor_core)
-    target_sources(test-editor PRIVATE editingscenetest.cpp missionsavetest.cpp missionsessiontest.cpp)
+    target_sources(test-editor PRIVATE editingscenetest.cpp edithistorytest.cpp missionsavetest.cpp missionsessiontest.cpp)
     target_link_libraries(test-editor PRIVATE rs_imgui_editor_core)
 endif()
 

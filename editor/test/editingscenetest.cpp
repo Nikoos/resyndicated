@@ -25,9 +25,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
+#include <numeric>
 #include <vector>
 
 #include "editing_scene.h"
+#include "mission_session.h"
 #include "smallmission.h"
 
 using rs_imgui_editor::EditingScene;
@@ -232,6 +235,15 @@ TEST_CASE_METHOD(SceneFixture, "The pencil paints a continuous line", "[editor][
         scene.redo();
         CHECK(tiles() == after);
     }
+    SECTION("The line follows the mouse") {
+        hover(screen(10, 9, 1));
+        scene.release();
+        std::vector<int> expected = before;
+        auto paint = [&expected](int x, int y) { expected[static_cast<size_t>((kMapSize + y) * kMapSize + x)] = kBrush; };
+        for (int x = 4; x <= 10; ++x) paint(x, 6);
+        for (int y = 6; y <= 9; ++y) paint(10, y);
+        CHECK(tiles() == expected);
+    }
     SECTION("A canceled line is erased") {
         scene.cancel();
         CHECK(tiles() == before);
@@ -244,6 +256,27 @@ TEST_CASE_METHOD(SceneFixture, "The pencil paints a continuous line", "[editor][
         scene.undo();
         CHECK(tiles() == before);
     }
+}
+
+TEST_CASE_METHOD(SceneFixture, "A click with the automatic layer paints a single tile", "[editor][editing]") {
+    const std::vector<int> before = tiles();
+    scene.setTool(GENERATE(Tool::Pencil, Tool::BoxFill));
+    int numWrongClicks = 0;
+    // All the places of a tile, on the ground and on the buildings
+    for (int y = 200; y < 232; y += 5) {
+        for (int x = 280; x < 344; x += 7) {
+            scene.press(x, y);
+            // The view calls it at each frame, even if the mouse does not move
+            scene.hover(x, y);
+            scene.release();
+            const std::vector<int> after = tiles();
+            const int numChanges = std::inner_product(before.begin(), before.end(), after.begin(), 0, std::plus<>(), std::not_equal_to<>());
+            if (numChanges > 1) ++numWrongClicks;
+            scene.undo();
+            REQUIRE(tiles() == before);
+        }
+    }
+    CHECK(numWrongClicks == 0);
 }
 
 TEST_CASE_METHOD(SceneFixture, "Painting the same tile again changes nothing", "[editor][editing]") {
@@ -279,7 +312,13 @@ TEST_CASE_METHOD(SceneFixture, "The painting tools choose the layer", "[editor][
         CHECK(scene.target().tz == automaticZ);
 
         scene.setActiveZ(0);
-        scene.setLayerAutomatic(true);
+        SECTION("With the option") { scene.setLayerAutomatic(true); }
+        SECTION("With another tool") {
+            scene.setAutoLayerSwitchingEnabled(true);
+            scene.setManualLayerOverride(true);
+            REQUIRE_FALSE(scene.isLayerAutomatic());
+            scene.setTool(Tool::BoxFill);
+        }
         CHECK(scene.isLayerAutomatic());
         hover(ground);
         CHECK(scene.target().tz == automaticZ);
@@ -333,6 +372,9 @@ TEST_CASE_METHOD(SceneFixture, "A tile is moved or copied with the mouse", "[edi
     REQUIRE(scene.hasSelectedTile());
     const TilePoint source = scene.selectedTile();
     const int id = tile(source.tx, source.ty, source.tz);
+    // The next tile to paint is the one that was picked
+    REQUIRE(id != kBrush);
+    CHECK(scene.brush() == id);
     hover({ mouse.x + 32, mouse.y + 16 });
     CHECK(tiles() == before);
 
@@ -343,4 +385,208 @@ TEST_CASE_METHOD(SceneFixture, "A tile is moved or copied with the mouse", "[edi
     CHECK((tile(source.tx, source.ty, source.tz) == id) == isCopy);
     scene.undo();
     CHECK(tiles() == before);
+}
+
+TEST_CASE_METHOD(SceneFixture, "Another action ends a change of the tiles", "[editor][editing]") {
+    mission.map().setTileAt(8, 8, 2, kWallTile);
+    const std::vector<int> before = tiles();
+    // An older step, which the undo must find
+    startPainting(Tool::Pencil, 1);
+    press(screen(3, 3, 1));
+    scene.release();
+    const std::vector<int> painted = tiles();
+    REQUIRE(painted != before);
+
+    const Tool tool = GENERATE(Tool::Pencil, Tool::BoxFill, Tool::SelectTile);
+    if (tool == Tool::SelectTile) {
+        scene.setTool(tool);
+    } else {
+        startPainting(tool, 2);
+    }
+    press(screen(8, 8, 2));
+    hover(screen(10, 9, 2));
+    REQUIRE(scene.isBusy());
+
+    SECTION("Undo") {
+        scene.undo();
+        CHECK(tiles() == before);
+        scene.release();
+        CHECK(tiles() == before);
+        scene.redo();
+    }
+    SECTION("Redo") { scene.redo(); }
+    SECTION("Another tool") { scene.setTool(Tool::SelectEntity); }
+    SECTION("Another brush") { scene.setBrush(kGroundTile); }
+    SECTION("Another way to choose the layer") { scene.setLayerAutomatic(false); }
+    SECTION("No selection") { scene.clearSelection(); }
+    SECTION("Another press") {
+        scene.press(-5000, -5000);
+    }
+    CHECK_FALSE(scene.isBusy());
+    scene.release();
+    CHECK(tiles() == painted);
+    CHECK(commands.undoCount() == 1);
+}
+
+TEST_CASE_METHOD(SceneFixture, "A line that was not finished is forgotten with its mission", "[editor][editing]") {
+    startPainting(Tool::Pencil, 1);
+    press(screen(4, 6, 1));
+    hover(screen(7, 6, 1));
+    scene.setMission(nullptr, 0);
+
+    commands.clear();
+    const std::vector<int> before = tiles();
+    scene.setMission(mission.get(), 1);
+    scene.centerOnTile(TilePoint(8, 8, 1));
+    // Another tile than the ones of the first line, or nothing would be seen
+    mission.map().setTileAt(5, 6, 1, kWallTile);
+    const std::vector<int> changed = tiles();
+    REQUIRE(changed != before);
+    startPainting(Tool::Pencil, 1);
+    press(screen(10, 10, 1));
+    scene.release();
+    CHECK(tile(5, 6, 1) == kWallTile);
+    scene.undo();
+    CHECK(tiles() == changed);
+}
+
+TEST_CASE_METHOD(SceneFixture, "A tile that the history removes is not selected any more", "[editor][editing]") {
+    // There is no building on this cell
+    mission.map().setTileAt(9, 8, 1, kWallTile);
+    REQUIRE(tile(9, 8, 2) == 0);
+    scene.setTool(Tool::SelectTile);
+    press(screen(9, 8, 1));
+    scene.release();
+    REQUIRE(scene.hasSelectedTile());
+    REQUIRE(scene.selectedTile().tz == 1);
+    scene.moveSelection(1);
+    CHECK(tile(9, 8, 2) == kWallTile);
+    CHECK(scene.selectedTile().tz == 2);
+    scene.undo();
+    CHECK(tile(9, 8, 1) == kWallTile);
+    CHECK_FALSE(scene.hasSelectedTile());
+}
+
+TEST_CASE_METHOD(SceneFixture, "The tile that is deleted leaves the right empty tile", "[editor][editing]") {
+    mission.map().setTileAt(8, 8, 2, kWallTile);
+    scene.setTool(Tool::SelectTile);
+    press(screen(8, 8, 2));
+    scene.release();
+    REQUIRE(scene.hasSelectedTile());
+    const TilePoint selected = scene.selectedTile();
+    const std::vector<int> before = tiles();
+    const int emptyTile = rs_win_editor::getEmptyTileIdForCell(&mission.map(), selected.tx, selected.ty, selected.tz);
+
+    scene.deleteSelection();
+    CHECK_FALSE(scene.hasSelection());
+    CHECK(tile(selected.tx, selected.ty, selected.tz) == emptyTile);
+    REQUIRE(commands.undoCount() == 1);
+
+    // Nothing is left to delete
+    scene.deleteSelection();
+    CHECK(commands.undoCount() == 1);
+    scene.undo();
+    CHECK(tiles() == before);
+}
+
+TEST_CASE("The tools work up to the edges of the original maps", "[editor][editing][requires-data]") {
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the edges of the maps");
+        return;
+    }
+
+    DataFolderGuard guard;
+    rs_imgui_editor::MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(dataDir, error));
+    REQUIRE(session.openMission(GENERATE(1, 22), error));
+    rs_knl::Map *pMap = session.mission()->map();
+    auto readTiles = [pMap]() {
+        std::vector<int> ids;
+        for (int z = 0; z < pMap->maxTz(); ++z) {
+            for (int y = 0; y < pMap->maxTy(); ++y) {
+                for (int x = 0; x < pMap->maxTx(); ++x) ids.push_back(pMap->getTileIdAt(x, y, z));
+            }
+        }
+        return ids;
+    };
+    const std::vector<int> before = readTiles();
+
+    EditingScene scene(session.commands());
+    scene.setViewSize(kViewWidth, kViewHeight);
+    scene.setMission(session.mission(), session.missionId());
+    const int lastX = pMap->maxTx() - 1;
+    const int lastY = pMap->maxTy() - 1;
+    const int z = GENERATE_COPY(0, pMap->maxTz() - 2);
+    for (const Point2D edge : { Point2D{ 0, 0 }, Point2D{ lastX, 0 }, Point2D{ 0, lastY }, Point2D{ lastX, lastY },
+                                Point2D{ lastX / 2, 0 }, Point2D{ 0, lastY / 2 }, Point2D{ lastX, lastY / 2 }, Point2D{ lastX / 2, lastY } }) {
+        for (const Tool tool : { Tool::Pencil, Tool::BoxFill, Tool::SelectTile, Tool::SelectEntity }) {
+            INFO("Tile " << edge.x << ", " << edge.y << ", " << z << " with the tool " << static_cast<int>(tool));
+            const TilePoint cell(edge.x, edge.y, z, 128, 128);
+            scene.setTool(tool);
+            scene.setActiveZ(z);
+            scene.setManualLayerOverride(true);
+            scene.setBrush(static_cast<uint8_t>(pMap->getTileIdAt(edge.x, edge.y, z) + 1));
+            scene.centerOnTile(cell);
+            const Point2D mouse = scene.mapPointToScreen(cell);
+            // An entity can be brought to the edge, but not further
+            rs_knl::PedInstance *pPed = session.mission()->ped(0);
+            const TilePoint pedPosition = pPed->position();
+            if (tool == Tool::SelectEntity) {
+                pPed->setPosition(cell);
+                const Point2D entity = scene.entityPointToScreen(cell);
+                scene.press(entity.x, entity.y);
+                REQUIRE(scene.hasSelectedEntity());
+            } else {
+                scene.press(mouse.x, mouse.y);
+            }
+            if (scene.isPaintingTool()) {
+                REQUIRE(scene.hasTarget());
+                CHECK(scene.target().tx == edge.x);
+                CHECK(scene.target().ty == edge.y);
+            }
+            for (const Point2D move : { Point2D{ 400, 0 }, Point2D{ -400, 0 }, Point2D{ 0, 400 }, Point2D{ 0, -400 }, Point2D{ 0, 0 } }) {
+                scene.hover(mouse.x + move.x, mouse.y + move.y);
+                if (scene.hasSelectedEntity()) {
+                    const TilePoint position = scene.selectedEntity()->position();
+                    CHECK((position.tx >= 0 && position.tx <= lastX && position.ty >= 0 && position.ty <= lastY));
+                }
+            }
+            scene.release();
+            if (scene.isPaintingTool()) CHECK(pMap->getTileIdAt(edge.x, edge.y, z) == scene.brush());
+            while (session.commands().canUndo()) scene.undo();
+            pPed->setPosition(pedPosition);
+            REQUIRE((readTiles() == before));
+        }
+    }
+}
+
+TEST_CASE("A ped is deleted in a mission with a train as soon as it is open", "[editor][editing][requires-data]") {
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the removal of a ped");
+        return;
+    }
+
+    DataFolderGuard guard;
+    rs_imgui_editor::MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(dataDir, error));
+    for (const int id : { 3, 6, 14, 22, 35 }) {
+        INFO("Mission " << id);
+        REQUIRE(session.openMission(id, error));
+        rs_knl::Mission *pMission = session.mission();
+        EditingScene scene(session.commands());
+        scene.setViewSize(kViewWidth, kViewHeight);
+        scene.setMission(pMission, id);
+        const size_t count = pMission->numPeds();
+        rs_knl::PedInstance *pPed = pMission->ped(count - 1);
+        scene.setSelectedEntity(pPed);
+        scene.deleteSelection();
+        CHECK(pMission->numPeds() == count - 1);
+        scene.undo();
+        REQUIRE(pMission->numPeds() == count);
+        CHECK(pMission->ped(count - 1) == pPed);
+    }
 }
