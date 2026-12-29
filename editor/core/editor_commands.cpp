@@ -183,6 +183,7 @@ bool SpawnPedCommand::execute() {
     if (!pMission_) return false;
     if (removal_.holdsObject()) {
         // Redo: put the same ped back, the next commands may refer to it
+        numbering_.apply(*pMission_);
         removal_.restore(*pMission_);
         if (isOurAgent_ && squadSlot_ >= 0 && squadSlot_ < 4) {
             pMission_->setSquadSpawnPoint(squadSlot_, pos_, orientation_);
@@ -192,7 +193,9 @@ bool SpawnPedCommand::execute() {
     if (isOurAgent_ && squadSlot_ >= 0 && squadSlot_ < 4) {
         pSpawnedPed_ = pMission_->spawnPlayerAgent(squadSlot_, pos_, orientation_);
     } else {
+        numbering_.begin(*pMission_);
         pSpawnedPed_ = pMission_->spawnPed(type_, pos_, orientation_, baseAnim_, factionId_);
+        numbering_.end(*pMission_);
         if (pSpawnedPed_) {
             pSpawnedPed_->setInitialLevelState(movementMode_);
             if (pSpawnedPed_->type() != rs_knl::PedInstance::kPedTypeAgent) {
@@ -224,6 +227,7 @@ bool SpawnPedCommand::execute() {
 bool SpawnPedCommand::undo() {
     if (!pMission_ || !pSpawnedPed_) return false;
     if (!removal_.remove(*pMission_, pSpawnedPed_)) return false;
+    numbering_.revert(*pMission_);
     if (isOurAgent_ && squadSlot_ >= 0 && squadSlot_ < 4) {
         pMission_->setSquadSpawnPoint(squadSlot_, rs_knl::TilePoint(-1, -1, 0), 0);
     }

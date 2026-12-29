@@ -1153,6 +1153,69 @@ TEST_CASE("A removed door lets the peds pass until it is back", "[editor][comman
     }
 }
 
+TEST_CASE("The AI tactics follow a ped who gets a new id", "[editor][commands][requires-data]") {
+    // The squad of this mission has a target in its own part of the table
+    CommandsFixture f(30);
+    rs_knl::Mission *m = f.m;
+    constexpr int kFaction = 5;
+    constexpr uint16_t kTargetId = 40;
+    rs_knl::PedInstance *pTarget = nullptr;
+    for (size_t i = 0; i < m->numPeds(); ++i) {
+        if (m->ped(i)->id() == kTargetId) pTarget = m->ped(i);
+    }
+    REQUIRE(pTarget != nullptr);
+    REQUIRE(pTarget->type() != rs_knl::PedInstance::kPedTypeAgent);
+    auto countTactics = [m](const rs_knl::PedInstance *pPed) {
+        int count = 0;
+        for (const LevelData::AITactic &tactic : m->tactics().entries) {
+            if ((tactic.mode == LevelData::kAITacticModeAssassinatePed || tactic.mode == LevelData::kAITacticModePersuadePed) &&
+                m->resolveTacticPed(rs_utl::READ_LE_UINT16(tactic.param1)) == pPed) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    const int oldCount = countTactics(pTarget);
+    REQUIRE(oldCount > 0);
+    const LevelData::AITacticsBlock oldTactics = m->tactics();
+    auto isSameTactics = [m, &oldTactics] { return std::memcmp(&oldTactics, &m->tactics(), sizeof(oldTactics)) == 0; };
+
+    auto spawnAgent = [&] {
+        return f.run<rs_win_editor::SpawnPedCommand>(m, rs_knl::PedInstance::kPedTypeAgent, TilePoint(60, 60, 2), 0, 1, 0, kFaction);
+    };
+    while (pTarget->id() == kTargetId) REQUIRE(spawnAgent());
+    const uint16_t newId = pTarget->id();
+    CHECK(countTactics(pTarget) == oldCount);
+    CHECK_FALSE(isSameTactics());
+
+    REQUIRE(f.stack.undo());
+    CHECK(pTarget->id() == kTargetId);
+    CHECK(isSameTactics());
+    REQUIRE(f.stack.redo());
+    CHECK(pTarget->id() == newId);
+    CHECK(countTactics(pTarget) == oldCount);
+    while (f.stack.canUndo()) REQUIRE(f.stack.undo());
+    CHECK(isSameTactics());
+}
+
+TEST_CASE("A new id does not stay after its command is undone", "[editor][commands][requires-data]") {
+    CommandsFixture f(2);
+    rs_knl::Mission *m = f.m;
+    std::vector<uint16_t> oldIds;
+    rs_knl::PedInstance *pFirst = nullptr;
+    for (size_t i = 0; i < m->numPeds(); ++i) {
+        oldIds.push_back(m->ped(i)->id());
+        if (m->ped(i)->id() == 64) pFirst = m->ped(i);
+    }
+    REQUIRE(pFirst != nullptr);
+    REQUIRE(f.run<rs_win_editor::DeletePedCommand>(m, pFirst));
+    REQUIRE(f.run<rs_win_editor::SpawnPedCommand>(m, rs_knl::PedInstance::kPedTypeAgent, TilePoint(60, 60, 2), 0, 1, 0, 5));
+    while (f.stack.canUndo()) REQUIRE(f.stack.undo());
+    std::vector<uint16_t> newIds;
+    for (size_t i = 0; i < m->numPeds(); ++i) newIds.push_back(m->ped(i)->id());
+    CHECK(newIds == oldIds);
+}
+
 TEST_CASE("New objects do not replace the hidden records of a level", "[editor][commands][requires-data]") {
     SECTION("Characters") {
         CommandsFixture f(3);

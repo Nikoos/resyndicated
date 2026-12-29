@@ -35,6 +35,7 @@
 #include "rs-kernel/model/static.h"
 #include "rs-kernel/model/weapon.h"
 #include "entity_removal.h"
+#include "ped_numbering.h"
 #include "objective_factory.h"
 
 namespace rs_win_editor {
@@ -167,6 +168,8 @@ private:
     rs_knl::PedInstance *pSpawnedPed_{nullptr};
     //! Holds the ped once undone
     PedRemoval removal_;
+    //! The other peds that got a new id
+    PedNumbering numbering_;
 };
 
 /*!

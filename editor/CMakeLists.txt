@@ -29,6 +29,8 @@ add_library(rs_editor_core STATIC
     core/entity_placement.h
     core/entity_removal.cpp
     core/entity_removal.h
+    core/ped_numbering.cpp
+    core/ped_numbering.h
     core/entity_templates.cpp
     core/entity_templates.h
     core/file_transaction.cpp
