@@ -71,6 +71,8 @@ private:
     bool isMouseOver_ = false;
 
     bool isPanning_ = false;
+    //! True if the last series of clicks began on the map
+    bool isClickOnMap_ = false;
     Point2D panStartMouse_ = { 0, 0 };
     Point2D panStartCamera_ = { 0, 0 };
 };

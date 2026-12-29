@@ -33,6 +33,8 @@ namespace rs_imgui_editor {
 
 void MapView::setMission(rs_knl::Mission *pMission, int missionId) {
     mustCenter_ = true;
+    // This click was for the previous mission
+    isClickOnMap_ = false;
     EditingScene::setMission(pMission, missionId);
 }
 
@@ -51,6 +53,9 @@ void MapView::show() {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("map", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle |
                                             ImGuiButtonFlags_MouseButtonRight);
+    // The second click of a double click may come after its dialog is closed: it is not for the map
+    const bool isPressed = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+    if (ImGui::GetMouseClickedCount(ImGuiMouseButton_Left) == 1) isClickOnMap_ = isPressed;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     isMouseOver_ = mission() && ImGui::IsMousePosValid(&mouse) && (ImGui::IsItemHovered() || ImGui::IsItemActive());
     if (isMouseOver_) {
@@ -111,7 +116,7 @@ void MapView::handleMouse(int x, int y) {
         zoomAt(wheel > 0.0f, x, y);
         if (isPanning_) startPanning(x, y);
     }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && isClickOnMap_) {
         press(x, y);
     } else {
         hover(x, y);
