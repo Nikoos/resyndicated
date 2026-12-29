@@ -47,9 +47,7 @@ target_compile_definitions(rs_editor_core PUBLIC NOMINMAX UNICODE _UNICODE)
 target_include_directories(rs_editor_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/core
-    ${CMAKE_CURRENT_SOURCE_DIR}/dialogs
     ${CMAKE_CURRENT_SOURCE_DIR}/graphics
-    ${CMAKE_CURRENT_SOURCE_DIR}/views
     ${CMAKE_SOURCE_DIR}/engine/include
     ${CMAKE_SOURCE_DIR}/kernel/include
     ${CMAKE_SOURCE_DIR}/utils/include
@@ -63,6 +61,15 @@ target_link_libraries(rs_editor_core
     PRIVATE
         resynd_warnings
 )
+
+if(BUILD_TESTING)
+    add_subdirectory(test)
+endif()
+
+# The rest of the file is the Win32 user interface
+if(NOT WIN32)
+    return()
+endif()
 
 set(WIN_EDITOR_SOURCES
     main.cpp
@@ -142,7 +149,3 @@ target_link_libraries(resynd_editor PRIVATE
 )
 
 install(TARGETS resynd_editor DESTINATION .)
-
-if(BUILD_TESTING)
-    add_subdirectory(test)
-endif()

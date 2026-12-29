@@ -264,6 +264,7 @@ cmake --build --preset linux-release --target package
 ./build/linux-release/engine/test/test-engine
 ./build/linux-release/kernel/test/test-kernel "~[requires-data]"
 ./build/linux-release/game/test/test-game "~[requires-data]"
+./build/linux-release/editor/test/test-editor "~[requires-data]"
 
 # Full suite
 RESYND_DATA_DIR="/path/to/DATA" ctest --test-dir build/linux-release --output-on-failure

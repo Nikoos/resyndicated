@@ -169,6 +169,7 @@ jobs:
           ./build/linux-release/engine/test/test-engine
           ./build/linux-release/kernel/test/test-kernel "~[requires-data]"
           ./build/linux-release/game/test/test-game "~[requires-data]"
+          ./build/linux-release/editor/test/test-editor "~[requires-data]"
 
       - name: Package Release archive
         run: cmake --build --preset linux-release --target package
