@@ -117,6 +117,8 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
     endif()
 endif()
 
+option(BUILD_IMGUI_EDITOR "Build the cross-platform editor, which can only view missions for now" OFF)
+
 option(ENABLE_TRACY "Enable Tracy profiler instrumentation" OFF)
 
 if(ENABLE_TRACY)

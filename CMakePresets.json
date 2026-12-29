@@ -122,7 +122,8 @@
                 "rhs": "Linux"
             },
             "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Debug"
+                "CMAKE_BUILD_TYPE": "Debug",
+                "BUILD_IMGUI_EDITOR": "ON"
             }
         },
         {

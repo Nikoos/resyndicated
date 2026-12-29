@@ -62,6 +62,10 @@ target_link_libraries(rs_editor_core
         resynd_warnings
 )
 
+if(BUILD_IMGUI_EDITOR)
+    add_subdirectory(imgui)
+endif()
+
 if(BUILD_TESTING)
     add_subdirectory(test)
 endif()
