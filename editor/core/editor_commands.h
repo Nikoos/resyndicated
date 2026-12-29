@@ -73,6 +73,28 @@ private:
 };
 
 /*!
+ * Command to paint the tiles of a whole stroke of the pencil, undone in one step.
+ */
+class PaintStrokeCommand : public IEditorCommand {
+public:
+    //! A cell and the tile it held before the stroke
+    struct Cell {
+        int tx, ty, tz;
+        uint8_t oldTile;
+    };
+
+    PaintStrokeCommand(rs_knl::Map *pMap, std::vector<Cell> cells, uint8_t newTile);
+    bool execute() override;
+    bool undo() override;
+    std::string description() const override;
+
+private:
+    rs_knl::Map *pMap_;
+    std::vector<Cell> cells_;
+    uint8_t newTile_;
+};
+
+/*!
  * Command to box-fill a 2D rectangular area of tiles at tz.
  */
 class BoxFillTilesCommand : public IEditorCommand {

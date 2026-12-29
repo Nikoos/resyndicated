@@ -65,6 +65,31 @@ std::string PaintTileCommand::description() const {
 
 // --- PaintStrokeCommand ---
 
+PaintStrokeCommand::PaintStrokeCommand(rs_knl::Map *pMap, std::vector<Cell> cells, uint8_t newTile)
+    : pMap_(pMap), cells_(std::move(cells)), newTile_(newTile) {}
+
+bool PaintStrokeCommand::execute() {
+    if (!pMap_ || cells_.empty()) return false;
+    for (const Cell &cell : cells_) {
+        pMap_->setTileAt(cell.tx, cell.ty, cell.tz, newTile_);
+    }
+    return true;
+}
+
+bool PaintStrokeCommand::undo() {
+    if (!pMap_) return false;
+    for (const Cell &cell : cells_) {
+        pMap_->setTileAt(cell.tx, cell.ty, cell.tz, cell.oldTile);
+    }
+    return true;
+}
+
+std::string PaintStrokeCommand::description() const {
+    return std::format("Paint {} tile(s) with {}", cells_.size(), newTile_);
+}
+
+// --- BoxFillTilesCommand ---
+
 BoxFillTilesCommand::BoxFillTilesCommand(rs_knl::Map *pMap, int x1, int y1, int x2, int y2, int tz, uint8_t newTile)
     : pMap_(pMap),
       minX_(std::min(x1, x2)),
