@@ -279,6 +279,41 @@ TEST_CASE_METHOD(SceneFixture, "A click with the automatic layer paints a single
     CHECK(numWrongClicks == 0);
 }
 
+TEST_CASE_METHOD(SceneFixture, "The edges of the map are exact", "[editor][editing]") {
+    // The first tiles, and the empty space around them
+    const Point2D corner = screen(0, 0, 1);
+
+    SECTION("Nothing is painted outside of the map") {
+        startPainting(Tool::Pencil, 1);
+        int numTargets = 0;
+        for (int y = corner.y - 60; y < corner.y + 60; y += 3) {
+            for (int x = corner.x - 60; x < corner.x + 60; x += 3) {
+                hover({ x, y });
+                if (!scene.hasTarget()) continue;
+                ++numTargets;
+                const TilePoint &target = scene.target();
+                CHECK((target.tx >= 0 && target.ty >= 0 && target.ox >= 0 && target.oy >= 0));
+            }
+        }
+        CHECK(numTargets > 0);
+    }
+    SECTION("An entity does not leave the map") {
+        rs_knl::PedInstance *pPed = mission.addPed(rs_knl::PedInstance::kPedTypeGuard, 1, 1);
+        scene.setTool(Tool::SelectEntity);
+        const Point2D mouse = scene.entityPointToScreen(pPed->position());
+        press(mouse);
+        REQUIRE(scene.selectedEntity() == pPed);
+        for (int y = mouse.y - 60; y <= mouse.y; y += 3) {
+            for (int x = mouse.x - 60; x <= mouse.x + 60; x += 3) {
+                hover({ x, y });
+                const TilePoint position = pPed->position();
+                CHECK((position.tx >= 0 && position.ty >= 0 && position.ox >= 0 && position.oy >= 0));
+            }
+        }
+        scene.cancel();
+    }
+}
+
 TEST_CASE_METHOD(SceneFixture, "Painting the same tile again changes nothing", "[editor][editing]") {
     startPainting(Tool::Pencil, 1);
     press(screen(6, 6, 1));

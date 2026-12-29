@@ -225,6 +225,20 @@ void EditingScene::moveSelection(int deltaZ) {
 
 // --- Mouse ---
 
+TilePoint EditingScene::pointAt(int x, int y, int z) const {
+    TilePoint point = screenToMapPointAtZ(x, y, z);
+    // The conversion rounds towards zero: just before the first tile, it gives this tile with a negative offset
+    if (point.ox < 0) {
+        point.ox += kTileSize;
+        --point.tx;
+    }
+    if (point.oy < 0) {
+        point.oy += kTileSize;
+        --point.ty;
+    }
+    return point;
+}
+
 void EditingScene::updateTarget(int x, int y) {
     const TilePoint previous = currentTilePos_;
     const bool hadTarget = hasTarget_;
@@ -235,18 +249,18 @@ void EditingScene::updateTarget(int x, int y) {
             TilePoint tile;
             if (isSliceView()) {
                 // The slice must not move with the mouse
-                currentTilePos_ = screenToMapPointAtZ(x, y, std::min(activeZ(), highestTileZ()));
+                currentTilePos_ = pointAt(x, y, std::min(activeZ(), highestTileZ()));
             } else if (isLayerAutomatic() && findTileAtScreen(x, y, &tile)) {
                 // On top of what is under the mouse
                 activeZ_ = std::min(tile.tz + 1, highestTileZ());
                 currentTilePos_ = TilePoint(tile.tx, tile.ty, activeZ_);
             } else {
                 activeZ_ = std::min(explicitSelectedZ(), highestTileZ());
-                currentTilePos_ = screenToMapPointAtZ(x, y, activeZ_);
+                currentTilePos_ = pointAt(x, y, activeZ_);
             }
         } else {
             // The first tile is the one under the mouse, which may be on another layer: only follow the movement
-            currentTilePos_ = screenToMapPointAtZ(x, y, dragStart_.tz);
+            currentTilePos_ = pointAt(x, y, dragStart_.tz);
             currentTilePos_.tx += dragStart_.tx - pressPoint_.tx;
             currentTilePos_.ty += dragStart_.ty - pressPoint_.ty;
         }
@@ -305,7 +319,7 @@ void EditingScene::press(int x, int y) {
     case Tool::BoxFill:
         if (!hasTarget_) return;
         dragStart_ = dragEnd_ = lastStrokeCell_ = currentTilePos_;
-        pressPoint_ = screenToMapPointAtZ(x, y, dragStart_.tz);
+        pressPoint_ = pointAt(x, y, dragStart_.tz);
         drag_ = tool_ == Tool::Pencil ? Drag::Stroke : Drag::Box;
         if (drag_ == Drag::Stroke) paintCell(currentTilePos_.tx, currentTilePos_.ty);
         break;
@@ -326,7 +340,7 @@ void EditingScene::pressEntity(int x, int y) {
 
     drag_ = Drag::Entity;
     dragStart_ = selectedEntity()->position();
-    pressPoint_ = screenToMapPointAtZ(x, y, dragStart_.tz);
+    pressPoint_ = pointAt(x, y, dragStart_.tz);
 }
 
 void EditingScene::pressTile(int x, int y) {
@@ -339,7 +353,7 @@ void EditingScene::pressTile(int x, int y) {
 
     drag_ = Drag::Tile;
     dragStart_ = dragEnd_ = selectedTile_;
-    pressPoint_ = screenToMapPointAtZ(x, y, selectedTile_.tz);
+    pressPoint_ = pointAt(x, y, selectedTile_.tz);
 }
 
 bool EditingScene::isDragged(const rs_knl::PedInstance *pPed) const {
@@ -352,7 +366,7 @@ void EditingScene::setDraggedPosition(const TilePoint &position) {
 }
 
 void EditingScene::dragEntity(int x, int y) {
-    const TilePoint position = translate(dragStart_, pressPoint_, screenToMapPointAtZ(x, y, dragStart_.tz));
+    const TilePoint position = translate(dragStart_, pressPoint_, pointAt(x, y, dragStart_.tz));
     const rs_knl::Map *pMap = mission()->map();
     if (position.tx >= 0 && position.tx < pMap->maxTx() && position.ty >= 0 && position.ty < pMap->maxTy()) {
         setDraggedPosition(position);
@@ -360,7 +374,7 @@ void EditingScene::dragEntity(int x, int y) {
 }
 
 void EditingScene::dragTile(int x, int y) {
-    const TilePoint mouse = screenToMapPointAtZ(x, y, dragStart_.tz);
+    const TilePoint mouse = pointAt(x, y, dragStart_.tz);
     const TilePoint destination(dragStart_.tx + mouse.tx - pressPoint_.tx, dragStart_.ty + mouse.ty - pressPoint_.ty, dragStart_.tz);
     if (isOnMap(destination)) {
         dragEnd_ = destination;

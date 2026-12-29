@@ -109,6 +109,8 @@ private:
     //! Clears the selection if the last undo or redo removed it from the mission
     void checkSelection();
 
+    //! Like screenToMapPointAtZ(), but exact on the edges of the map
+    rs_knl::TilePoint pointAt(int x, int y, int z) const;
     void updateTarget(int x, int y);
     void pressEntity(int x, int y);
     void pressTile(int x, int y);
