@@ -37,6 +37,7 @@
 #include "editor_commands.h"
 #include "entity_placement.h"
 #include "mission_session.h"
+#include "randomattributes.h"
 #include "testcase.h"
 #include "testfiles.h"
 #include "rs-kernel/mgr/missionmanager.h"
@@ -89,6 +90,10 @@ std::vector<std::string> describe(Mission &mission) {
         std::string line = std::format("ped {} {} #{} faction {} {} dir {} health {} vehicle {} loop {}", i, describe(pPed), pPed->id(),
                                        pPed->factionId(), describe(pPed->position()), pPed->direction(), pPed->health(),
                                        describe(pPed->inVehicle()), pPed->isScriptLooping());
+        line += std::format(" mods {} tier {} state {} ipa {} {} {} weapons", pPed->getModsInfoBitmask(), pPed->cyberwareTier(), pPed->initialLevelState(), pPed->ipaPresetLock(IPAStim::Adrenaline),
+                            pPed->ipaPresetLock(IPAStim::Intelligence), pPed->ipaPresetLock(IPAStim::Perception));
+        // The same weapons with the same ammunition, not copies of them
+        for (size_t j = 0; j < pPed->numWeapons(); ++j) line += " " + describe(pPed->weapon(j));
         for (const auto &step : pPed->scriptSteps()) {
             line += std::format(" [{} {} {} {}]", step.type, describe(step.targetPos), step.targetEntityId, step.param);
         }
@@ -97,15 +102,16 @@ std::vector<std::string> describe(Mission &mission) {
     for (size_t i = 0; i < mission.numVehicles(); ++i) {
         Vehicle *pVehicle = mission.vehicle(i);
         auto *pTrain = dynamic_cast<rs_knl::TrainBody *>(pVehicle);
-        std::string line = std::format("vehicle {} {} #{} {} dir {} driver {} next {}", i, describe(pVehicle), pVehicle->id(),
-                                       describe(pVehicle->position()), pVehicle->direction(), describe(pVehicle->getDriver()),
+        std::string line = std::format("vehicle {} {} #{} {} dir {} health {} driver {} next {}", i, describe(pVehicle), pVehicle->id(),
+                                       describe(pVehicle->position()), pVehicle->direction(), pVehicle->health(), describe(pVehicle->getDriver()),
                                        describe(pTrain ? pTrain->getNext() : nullptr));
         for (const PedInstance *pPed : pVehicle->passengers()) line += " " + describe(pPed);
         lines.push_back(line);
     }
     for (size_t i = 0; i < mission.numStatics(); ++i) {
-        lines.push_back(std::format("static {} {} #{} {}", i, describe(mission.statics(i)), mission.statics(i)->id(),
-                                    describe(mission.statics(i)->position())));
+        rs_knl::Static *pStatic = mission.statics(i);
+        lines.push_back(std::format("static {} {} #{} {} orientation {} anim {}", i, describe(pStatic), pStatic->id(),
+                                    describe(pStatic->position()), pStatic->orientation(), pStatic->baseAnim()));
     }
     for (size_t i = 0; i < mission.numWeaponsOnGround(); ++i) {
         const auto *pWeapon = mission.weaponOnGround(i);
@@ -241,11 +247,17 @@ public:
             }
             return;
         }
-        switch (pick(8)) {
+        switch (pick(11)) {
         case 0:
         case 1:
             selectEntity();
             scene_.deleteSelection();
+            break;
+        case 8:
+        case 9:
+        case 10:
+            selectEntity();
+            changeAttributes();
             break;
         case 2:
         case 3:
@@ -288,6 +300,12 @@ private:
         }
         scene_.setTool(Tool::SelectEntity);
         scene_.setSelectedEntity(entities.empty() ? nullptr : entities[static_cast<size_t>(pick(entities.size()))]);
+    }
+
+    void changeAttributes() {
+        if (!scene_.hasSelectedEntity()) return;
+        const bool isDone = scene_.setAttributes(randomAttributes(mission_, *scene_.selectedEntity(), random_));
+        REQUIRE(isDone == scene_.takeProblem().empty());
     }
 
     void dragSelection() {
@@ -469,7 +487,8 @@ TEST_CASE("Any sequence of placements is undone and redone", "[editor][history][
 
     const std::vector<std::string> originalFiles = exportFiles(mission, folder);
     std::vector<State> states = { readState(mission) };
-    RandomEditor editor(session, static_cast<uint32_t>(test.missionId));
+    // Any seed works if the targets get other numbers: see the end of this test
+    RandomEditor editor(session, static_cast<uint32_t>(test.missionId) + 1);
     std::mt19937 random(static_cast<uint32_t>(test.missionId));
     bool isTargetRenumbered = false;
     for (int i = 0; commands.undoCount() < kNumEdits && i < 1000; ++i) {
@@ -513,6 +532,70 @@ TEST_CASE("Any sequence of placements is undone and redone", "[editor][history][
     CHECK((exportFiles(mission, folder) == originalFiles));
     for (size_t i = 0; i < kNumEdits; ++i) editor.scene().redo();
     checkState(mission, states.back());
+}
+
+TEST_CASE("New factions and new drivers are undone and redone", "[editor][history][attributes][requires-data]") {
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the factions and the drivers");
+        return;
+    }
+
+    DataFolderGuard guard;
+    MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(dataDir, error));
+    // Some factions of this mission give implants to their agents, others do not
+    REQUIRE(session.openMission(6, error));
+    Mission &mission = *session.mission();
+    REQUIRE(mission.buildNavigationGraph());
+    EditorCommandStack &commands = session.commands();
+    auto checkChange = [&](rs_knl::ShootableMapObject &entity, const EntityAttributes &attributes) {
+        const State before = readState(mission);
+        const size_t count = commands.undoCount();
+        std::string problem;
+        // There may be no room for the new driver or for the agent
+        if (!applyAttributes(commands, mission, entity, attributes, problem) || commands.undoCount() == count) return false;
+        const State after = readState(mission);
+        commands.undo();
+        checkState(mission, before);
+        commands.redo();
+        checkState(mission, after);
+        commands.undo();
+        return true;
+    };
+
+    const auto &actors = entityTemplates(EntityKind::Actor);
+    EntityPlacement placement;
+    placement.pTemplate = &*std::find_if(actors.begin(), actors.end(), [](const EntityTemplate &actor) { return actor.name == std::string("Agent"); });
+    placement.isPlayerAgent = false;
+    int numChanges = 0;
+    for (placement.factionId = 1; placement.factionId <= 7; ++placement.factionId) {
+        std::string problem;
+        rs_knl::ShootableMapObject *pAgent = placeEntity(commands, mission, placement, mission.ped(0)->position(), problem);
+        if (!pAgent) continue;
+        for (int factionId = 1; factionId <= 7; ++factionId) {
+            EntityAttributes attributes = readAttributes(*pAgent);
+            attributes.factionId = factionId;
+            if (checkChange(*pAgent, attributes)) ++numChanges;
+        }
+        commands.undo();
+    }
+    CHECK(numChanges > 0);
+
+    numChanges = 0;
+    for (size_t i = 0; i < mission.numVehicles(); ++i) {
+        // Where nobody can walk, the driver who gets out goes somewhere else
+        TilePoint position = mission.vehicle(i)->position();
+        ++position.tz;
+        CHECK_FALSE(mission.isTileWalkable(position.tx, position.ty, position.tz));
+        mission.vehicle(i)->setPosition(position);
+        EntityAttributes attributes = readAttributes(*mission.vehicle(i));
+        attributes.pDriver = nullptr;
+        attributes.driverChoice = ModifyEntityAttributesCommand::kNewDriver;
+        if (checkChange(*mission.vehicle(i), attributes)) ++numChanges;
+    }
+    CHECK(numChanges > 0);
 }
 
 TEST_CASE("The history forgets its oldest removals", "[editor][history][requires-data]") {

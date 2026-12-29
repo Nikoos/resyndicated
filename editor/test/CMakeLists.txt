@@ -25,8 +25,10 @@ add_executable(test-editor
     missionvalidatortest.cpp
     briefingroundtriptest.cpp
     tilerasterizertest.cpp
+    entityattributestest.cpp
     entityplacementtest.cpp
     mapscenetest.cpp
+    randomattributes.h
     smallmission.h
     testfiles.h
 )
@@ -40,8 +42,8 @@ add_dependencies(test-editor bundle_resynd_data)
 
 # Only when the Dear ImGui editor is built
 if(TARGET rs_imgui_editor_core)
-    target_sources(test-editor PRIVATE editingscenetest.cpp edithistorytest.cpp missionsavetest.cpp missionsessiontest.cpp
-                   mapviewtest.cpp ${CMAKE_SOURCE_DIR}/editor/imgui/map_view.cpp)
+    target_sources(test-editor PRIVATE attributedrafttest.cpp editingscenetest.cpp edithistorytest.cpp missionsavetest.cpp
+                   missionsessiontest.cpp mapviewtest.cpp ${CMAKE_SOURCE_DIR}/editor/imgui/map_view.cpp)
     target_link_libraries(test-editor PRIVATE rs_imgui_editor_core rs_imgui)
     # Shell scripts take the place of the game and of the dialogs of the desktop
     if(UNIX)

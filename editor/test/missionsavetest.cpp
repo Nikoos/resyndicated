@@ -30,6 +30,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -38,6 +39,7 @@
 #include "entity_placement.h"
 #include "file_transaction.h"
 #include "mission_session.h"
+#include "randomattributes.h"
 #include "testcase.h"
 #include "testfiles.h"
 #include "rs-engine/gfx/tile.h"
@@ -640,6 +642,275 @@ TEST_CASE("The placed entities are the same when the mission is opened again", "
     REQUIRE(session.openMission(1, error));
     checkLines(describe(*session.mission()), placed);
     if (hasTrains) CHECK(countWholeTrains() == 4);
+}
+
+TEST_CASE("The new attributes are the same when the mission is opened again", "[editor][save][attributes][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the new attributes");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_attributes_save_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    std::mt19937 random(1);
+    int numChanges = 0;
+    for (const int missionId : session.availableMissions()) {
+        INFO("Mission " << missionId);
+        REQUIRE(session.openMission(missionId, error));
+        rs_knl::Mission &mission = *session.mission();
+        std::vector<rs_knl::ShootableMapObject *> entities;
+        for (size_t i = 0; i < mission.numVehicles(); ++i) entities.push_back(mission.vehicle(i));
+        for (size_t i = 0; i < mission.numPeds(); ++i) entities.push_back(mission.ped(i));
+        for (size_t i = 0; i < mission.numStatics(); ++i) entities.push_back(mission.statics(i));
+        for (rs_knl::ShootableMapObject *pEntity : entities) {
+            const EntityAttributes attributes = randomAttributes(mission, *pEntity, random);
+            std::string problem;
+            if (!applyAttributes(session.commands(), mission, *pEntity, attributes, problem)) {
+                // The factions of the original missions are already almost full
+                CHECK(problem.find("Faction") == 0);
+                continue;
+            }
+            ++numChanges;
+            // Everything that was asked is there, except the new driver who was not known
+            EntityAttributes changed = readAttributes(*pEntity);
+            if (attributes.driverChoice == ModifyEntityAttributesCommand::kNewDriver) {
+                CHECK(changed.pDriver != nullptr);
+                changed.pDriver = attributes.pDriver;
+                changed.driverChoice = attributes.driverChoice;
+            }
+            if (attributes.health > 0) CHECK(isWalking(changed) == isWalking(attributes));
+            changed.movementMode = attributes.movementMode;
+            CHECK(changed == attributes);
+        }
+
+        const std::vector<std::string> expected = describe(mission);
+        REQUIRE(session.save(session.currentTarget(), error));
+        checkLines(describe(mission), expected);
+        const Files saved = readFolder(folder.path());
+        REQUIRE(session.openMission(missionId, error));
+        checkLines(describe(*session.mission()), expected);
+        REQUIRE(session.save(session.currentTarget(), error));
+        CHECK(changedFiles(saved, readFolder(folder.path())).empty());
+    }
+    CHECK(numChanges > 1000);
+}
+
+TEST_CASE("Attributes that are changed back give the original file", "[editor][save][attributes][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the attributes changed back");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_attributes_back_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error, problem;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    std::mt19937 random(2);
+    int numChanges = 0;
+    for (const int missionId : session.availableMissions()) {
+        INFO("Mission " << missionId);
+        REQUIRE(session.openMission(missionId, error));
+        rs_knl::Mission &mission = *session.mission();
+        const std::string level = (folder.path() / "level").string();
+        REQUIRE(rs_knl::MissionManager::exportMissionToBinary(&mission, missionId, level));
+        const std::string original = readFile(level);
+
+        std::vector<rs_knl::ShootableMapObject *> entities;
+        for (size_t i = 0; i < mission.numVehicles(); ++i) entities.push_back(mission.vehicle(i));
+        for (size_t i = 0; i < mission.numPeds(); ++i) entities.push_back(mission.ped(i));
+        for (size_t i = 0; i < mission.numStatics(); ++i) entities.push_back(mission.statics(i));
+        for (rs_knl::ShootableMapObject *pEntity : entities) {
+            const EntityAttributes before = readAttributes(*pEntity);
+            EntityAttributes attributes = randomAttributes(mission, *pEntity, random);
+            // These ones give another place in the tables, or lose a route
+            attributes.factionId = before.factionId;
+            attributes.weapons = before.weapons;
+            attributes.pDriver = before.pDriver;
+            attributes.driverChoice = before.driverChoice;
+            if (attributes == before) continue;
+            CHECK(applyAttributes(session.commands(), mission, *pEntity, attributes, problem));
+            CHECK(applyAttributes(session.commands(), mission, *pEntity, before, problem));
+            ++numChanges;
+        }
+        REQUIRE(rs_knl::MissionManager::exportMissionToBinary(&mission, missionId, level));
+        CHECK((readFile(level) == original));
+    }
+    CHECK(numChanges > 1000);
+}
+
+// The original game only draws the picture of the record
+TEST_CASE("The file has the picture of each turned static", "[editor][save][attributes][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the turned statics");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_turned_statics_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error, problem;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    auto readPicture = [&session](const rs_knl::Static *pStatic) {
+        return int(rs_utl::READ_LE_UINT16(session.mission()->getRawLevelData().statics[pStatic->id()].index_current_anim));
+    };
+    auto readFrame = [&session](const rs_knl::Static *pStatic) {
+        return int(rs_utl::READ_LE_UINT16(session.mission()->getRawLevelData().statics[pStatic->id()].index_current_frame));
+    };
+    // The two directions of each picture follow each other, except the ones of a gate
+    auto turn = [](const rs_knl::Static *pStatic, int picture) {
+        if (pStatic->subType() == 0x26) return picture == 392 ? 395 : 392;
+        const int first = pStatic->subType() <= 0x0F ? 1077 : 550;
+        return first + ((picture - first) ^ 1);
+    };
+    // The frames that the original files give to each picture
+    std::map<int, std::set<int>> frames;
+    for (const int missionId : session.availableMissions()) {
+        REQUIRE(session.openMission(missionId, error));
+        for (size_t i = 0; i < session.mission()->numStatics(); ++i) {
+            const rs_knl::Static *pStatic = session.mission()->statics(i);
+            frames[readPicture(pStatic)].insert(readFrame(pStatic));
+        }
+    }
+    std::set<int> turnedTypes;
+    for (const int missionId : session.availableMissions()) {
+        INFO("Mission " << missionId);
+        REQUIRE(session.openMission(missionId, error));
+        std::map<int, int> expected;
+        for (size_t i = 0; i < session.mission()->numStatics(); ++i) {
+            rs_knl::Static *pStatic = session.mission()->statics(i);
+            const auto directions = attributeFields(*pStatic).directions;
+            if (directions.empty()) continue;
+            const int picture = readPicture(pStatic);
+            EntityAttributes attributes = readAttributes(*pStatic);
+            // Both numbers of a pair have the same parity as their direction. A billboard has several pictures.
+            if (pStatic->subType() != 0x1F) CHECK(pStatic->getDrawAnimation() % 2 == picture % 2);
+            attributes.direction = directions[attributes.direction == directions[0].value ? 1 : 0].value;
+            const std::string before = describe(pStatic);
+            const int oldAnim = pStatic->baseAnim();
+            REQUIRE(applyAttributes(session.commands(), *session.mission(), *pStatic, attributes, problem));
+            session.commands().undo();
+            CHECK(describe(pStatic) == before);
+            CHECK(pStatic->baseAnim() == oldAnim);
+            session.commands().redo();
+            expected[pStatic->id()] = turn(pStatic, picture);
+            turnedTypes.insert(pStatic->subType());
+        }
+        REQUIRE(session.save(session.currentTarget(), error));
+        REQUIRE(session.openMission(missionId, error));
+        for (size_t i = 0; i < session.mission()->numStatics(); ++i) {
+            const rs_knl::Static *pStatic = session.mission()->statics(i);
+            const auto it = expected.find(pStatic->id());
+            if (it == expected.end()) continue;
+            INFO("Static #" << pStatic->id() << " type " << int(pStatic->subType()));
+            CHECK(readPicture(pStatic) == it->second);
+            // The original billboards are somewhere in the middle of their animation
+            const std::set<int> &known = frames[it->second];
+            if (known.size() == 1) CHECK(readFrame(pStatic) == *known.begin());
+        }
+    }
+    CHECK(turnedTypes == std::set<int>{ 0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x15, 0x1F, 0x26 });
+}
+
+TEST_CASE("The file has the picture of the characters killed or revived", "[editor][save][attributes][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the killed characters");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_killed_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error, problem;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    auto find = [&session](int id) {
+        rs_knl::PedInstance *pFound = nullptr;
+        for (size_t i = 0; i < session.mission()->numPeds(); ++i) {
+            if (session.mission()->ped(i)->id() == id) pFound = session.mission()->ped(i);
+        }
+        REQUIRE(pFound != nullptr);
+        return pFound;
+    };
+    auto setHealth = [&](int id, int health) {
+        EntityAttributes attributes = readAttributes(*find(id));
+        attributes.health = health;
+        REQUIRE(applyAttributes(session.commands(), *session.mission(), *find(id), attributes, problem));
+        REQUIRE(session.save(session.currentTarget(), error));
+        REQUIRE(session.openMission(session.missionId(), error));
+        CHECK(find(id)->isDead() == (health <= 0));
+        return session.mission()->getRawLevelData().people[id];
+    };
+    // Dead in the original mission
+    constexpr int kDeadId = 69;
+    REQUIRE(session.openMission(4, error));
+    REQUIRE(find(kDeadId)->isDead());
+    const LevelData::People original = session.mission()->getRawLevelData().people[kDeadId];
+    const int baseAnim = rs_utl::READ_LE_UINT16(original.index_base_anim);
+
+    const LevelData::People revived = setHealth(kDeadId, 10);
+    const int picture = rs_utl::READ_LE_UINT16(revived.index_current_anim);
+    CHECK((picture >= baseAnim && picture < baseAnim + 8));
+    CHECK(revived.status != original.status);
+
+    const LevelData::People killed = setHealth(kDeadId, kNoHealth);
+    CHECK(rs_utl::READ_LE_UINT16(killed.index_current_anim) == rs_utl::READ_LE_UINT16(original.index_current_anim));
+    CHECK(rs_utl::READ_LE_UINT16(killed.index_current_frame) == rs_utl::READ_LE_UINT16(original.index_current_frame));
+    CHECK(killed.status == original.status);
+}
+
+TEST_CASE("The file has the picture of each side of a wreck", "[editor][save][attributes][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the wrecks");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_wreck_test");
+    copyData(dataDir, folder);
+    MissionSession session;
+    std::string error, problem;
+    REQUIRE(session.loadData(folder.path().string(), error));
+    // The two original missions that have one
+    const int missionId = GENERATE(26, 30);
+    auto findWreck = [&session]() -> rs_knl::Vehicle * {
+        for (size_t i = 0; i < session.mission()->numVehicles(); ++i) {
+            rs_knl::Vehicle *pVehicle = session.mission()->vehicle(i);
+            if (pVehicle->getType() == rs_knl::Vehicle::kVehicleTypeLargeArmoredDamaged) return pVehicle;
+        }
+        return nullptr;
+    };
+    REQUIRE(session.openMission(missionId, error));
+    for (int side = 0; side < 4; ++side) {
+        INFO("Side " << side);
+        REQUIRE(findWreck() != nullptr);
+        EntityAttributes attributes = readAttributes(*findWreck());
+        attributes.direction = static_cast<uint8_t>(side * 64);
+        REQUIRE(applyAttributes(session.commands(), *session.mission(), *findWreck(), attributes, problem));
+        CHECK(findWreck()->getDrawAnimation() == 412 + side);
+        REQUIRE(session.save(session.currentTarget(), error));
+        REQUIRE(session.openMission(missionId, error));
+        REQUIRE(findWreck() != nullptr);
+        CHECK(findWreck()->getDrawAnimation() == 412 + side);
+        const auto &record = session.mission()->getRawLevelData().cars[findWreck()->id()];
+        CHECK(rs_utl::READ_LE_UINT16(record.index_current_anim) == 412 + side);
+    }
 }
 
 TEST_CASE("The weapons share one table with the ones of the characters", "[editor][save][placement][requires-data]") {
