@@ -36,10 +36,12 @@
 namespace rs_knl {
 
 int MissionTriad::readMapIdFromGameFile(const std::filesystem::path &gameFilePath) {
+    // A level file always holds about 114 KB
+    constexpr size_t kMaxSize = 1024 * 1024;
     std::ifstream in(gameFilePath, std::ios::binary | std::ios::ate);
     if (!in.is_open()) return 0;
     std::streamsize sz = in.tellg();
-    if (sz <= 0) return 0;
+    if (sz <= 0 || static_cast<size_t>(sz) > kMaxSize) return 0;
     in.seekg(0, std::ios::beg);
 
     std::vector<uint8_t> buffer(static_cast<size_t>(sz));
@@ -48,7 +50,7 @@ int MissionTriad::readMapIdFromGameFile(const std::filesystem::path &gameFilePat
     std::vector<uint8_t> unpacked;
     if (rnc::isRncCompressed(buffer.data())) {
         size_t unpLen = 0;
-        if (rnc::unpackedLength(buffer.data(), unpLen) == rnc::kOk && unpLen >= 113962) {
+        if (rnc::unpackedLength(buffer.data(), unpLen) == rnc::kOk && unpLen >= 113962 && unpLen <= kMaxSize) {
             unpacked.resize(unpLen);
             size_t realSize = 0;
             if (rnc::unpack(buffer.data(), unpacked.data(), realSize) >= 0 && realSize >= 113962) {
