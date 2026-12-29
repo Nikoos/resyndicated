@@ -39,6 +39,27 @@ ReSyndicated Editor runs natively on Windows (`resynd_editor.exe`) and on macOS 
 * **First-Run Asset Check (`File -> Settings...`, `Ctrl+,`)**: Verifies that your chosen `DATA` folder contains all required original *Syndicate* game files (maps, palettes, sprites, animations, and mission files). If *American Revolt* expansion files are present instead, expansion items (**Air Raid Com** and **Clone Shield**) are automatically unlocked in the editor and Playtest Configuration.
 * **Logs**: Diagnostic output is written to `editor.log` and crash backtraces are written to `editor_crash.log` alongside `resynd.conf`.
 
+### Native Mission Viewer (Linux)
+
+`resynd_editor_imgui` is the start of an editor based on SDL3 and Dear ImGui. It can only **view** missions for now and never writes to the `DATA` folder: the rest of this guide describes the Win32 editor. See [`README.md`](README.md#building-from-source-linux) to build it.
+
+| Option            | Argument   | Description                                                                 |
+|:----------------- |:----------:|:--------------------------------------------------------------------------- |
+| `-m`, `--mission` | `<id>`     | Open mission `id` (1 to 99).                                                |
+| `--data`          | `<folder>` | Use this `DATA` folder for this run only. The shared settings are not changed. |
+| `-h`, `--help`    | None       | Display command-line options and exit.                                      |
+
+| Action                        | Control                                                 |
+|:----------------------------- |:------------------------------------------------------- |
+| Open / close a mission        | `Ctrl+O` / `Ctrl+W`                                     |
+| Choose the `DATA` folder      | `Ctrl+,`                                                |
+| Pan                           | Drag with the middle or right mouse button              |
+| Zoom                          | Mouse wheel, `+` / `-`, or `1`, `2`, `3` (100, 150, 200%) |
+| Change layer / Slice View     | `PgUp` `]` and `PgDn` `[` / `Z`                         |
+| Select an entity / deselect   | Left click / `Esc`                                      |
+| Center on the player's agents | `Home`                                                  |
+| Quit                          | `Ctrl+Q`                                                |
+
 ---
 
 ## 2. Workspace Layout & Navigation

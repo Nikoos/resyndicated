@@ -23,7 +23,7 @@ ReSyndicated is a modern, open-source reimplementation of Bullfrog's classic cyb
   </tr>
 </table>
 
-The game runs natively on Windows, macOS and Linux. The editor runs natively on Windows and through Wine on macOS and Linux.
+The game runs natively on Windows, macOS and Linux. The editor runs natively on Windows and through Wine on macOS and Linux. A native mission viewer for Linux is in development.
 
 **Note:** ReSyndicated currently **requires the original game data files** (art, audio, map, mission assets). However, the long term goal of this project is to fully rebuild the original assets to make ReSyndicated no longer reliant on copyrighted files and to "remaster" the game with modern, high resolution graphics while retaining the original game's aesthetics, gameplay, storyline, and missions.
 
@@ -241,7 +241,7 @@ sudo apt install git cmake ninja-build g++ libsdl3-dev libsdl3-image-dev libpng-
 sudo dnf install git cmake ninja-build gcc-c++ SDL3-devel SDL3_image-devel libpng-devel cli11-devel utf8cpp-devel catch-devel
 ```
 
-The first configuration downloads [libADLMIDI](https://github.com/Wohlstand/libADLMIDI) with Git.
+The first configuration downloads [libADLMIDI](https://github.com/Wohlstand/libADLMIDI) and [Dear ImGui](https://github.com/ocornut/imgui) with Git.
 
 #### Build Instructions
 
@@ -272,7 +272,15 @@ RESYND_DATA_DIR="/path/to/DATA" ctest --test-dir build/linux-release --output-on
 
 #### Running the editor on Linux
 
-The editor is a Win32 application. Extract `ReSyndicated-<version>-win-x64.zip` from [Releases](https://github.com/mork009/resyndicated/releases/) and run `wine resynd_editor.exe` with the Wine package of your distribution.
+A native editor based on SDL3 and Dear ImGui is in development. For now it can only **view** missions, and it is not part of the release archives:
+
+```sh
+./build/linux-release/editor/resynd_editor_imgui
+```
+
+See [EDITOR.md](EDITOR.md#native-mission-viewer-linux) for its options and controls. To leave it out of the build, configure with `-DBUILD_IMGUI_EDITOR=OFF`.
+
+To edit missions, use the Win32 editor with Wine. Extract `ReSyndicated-<version>-win-x64.zip` from [Releases](https://github.com/mork009/resyndicated/releases/) and run `wine resynd_editor.exe` with the Wine package of your distribution.
 
 ---
 
