@@ -35,6 +35,7 @@
 #include "rs-kernel/model/position.h"
 #include "rs-kernel/model/weapon.h"
 #include "editor_commands.h"
+#include "map_scene.h"
 
 namespace rs_win_editor {
 
@@ -77,16 +78,15 @@ struct ObjectivePreviewDesc {
     int evacZ = 0;
 };
 
-class WinMapViewport {
+class WinMapViewport : public MapScene {
 public:
     WinMapViewport();
-    ~WinMapViewport();
+    ~WinMapViewport() override;
 
     bool create(HWND hWndParent, int x, int y, int w, int h, int id);
     HWND hwnd() const { return hWnd_; }
 
-    void setMission(rs_knl::Mission *pMission, int missionId);
-    rs_knl::Mission* mission() const { return pMission_; }
+    void setMission(rs_knl::Mission *pMission, int missionId) override;
 
     void setCommandStack(EditorCommandStack *pStack) { pCommandStack_ = pStack; }
     EditorCommandStack* commandStack() const { return pCommandStack_; }
@@ -98,77 +98,12 @@ public:
     uint8_t activeTileId() const { return activeTileId_; }
     void setActiveTileId(uint8_t id) { activeTileId_ = id; }
 
-    int activeZ() const { return activeZ_; }
-    void setActiveZ(int z);
-
-    int explicitSelectedZ() const { return explicitSelectedZ_; }
-    bool isAutoLayerSwitchingEnabled() const { return autoLayerSwitchingEnabled_; }
-    void setAutoLayerSwitchingEnabled(bool enable) {
-        autoLayerSwitchingEnabled_ = enable;
-        if (enable) manualLayerOverride_ = false;
-        if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE);
-    }
-    void toggleAutoLayerSwitching() {
-        setAutoLayerSwitchingEnabled(!autoLayerSwitchingEnabled_);
-    }
-    bool isManualLayerOverride() const { return manualLayerOverride_; }
-    void setManualLayerOverride(bool manual) { manualLayerOverride_ = manual; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    bool isSliceView() const { return isolateActiveZ_; }
-    void setSliceView(bool isolate);
-
     // Stats overlay
     bool isShowStats() const { return showStats_; }
     void setShowStats(bool s) { showStats_ = s; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
 
-    // View filters
-    bool isFilterBuildings() const { return filterBuildings_; }
-    void setFilterBuildings(bool f) { filterBuildings_ = f; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    bool isFilterVehicles() const { return filterVehicles_; }
-    void setFilterVehicles(bool f) { filterVehicles_ = f; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    bool isFilterCivilians() const { return filterCivilians_; }
-    void setFilterCivilians(bool f) { filterCivilians_ = f; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    bool isFilterPolice() const { return filterPolice_; }
-    void setFilterPolice(bool f) { filterPolice_ = f; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    bool isFilterGuards() const { return filterGuards_; }
-    void setFilterGuards(bool f) { filterGuards_ = f; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    bool isFilterCriminals() const { return filterCriminals_; }
-    void setFilterCriminals(bool f) { filterCriminals_ = f; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    bool isFilterAgents() const { return filterAgents_; }
-    void setFilterAgents(bool f) { filterAgents_ = f; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    bool isFilterWeapons() const { return filterWeapons_; }
-    void setFilterWeapons(bool f) { filterWeapons_ = f; if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
-
-    void selectAllFilters(bool enable) {
-        filterBuildings_ = enable;
-        filterVehicles_ = enable;
-        filterCivilians_ = enable;
-        filterPolice_ = enable;
-        filterGuards_ = enable;
-        filterCriminals_ = enable;
-        filterAgents_ = enable;
-        filterWeapons_ = enable;
-        if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE);
-    }
-
-    bool isPedVisible(const rs_knl::PedInstance *p) const;
-    bool isBuildingOrStructureTile(rs_knl::Map *pMap, int tx, int ty, int tz, uint8_t tileId) const;
-
-    float zoom() const { return zoom_; }
-    void setZoom(float z);
-    void zoomIn();
-    void zoomOut();
-
-    void centerOnSquadSpawn();
-    void centerOnTile(const rs_knl::TilePoint &targetPt);
-    void centerOnEntity(rs_knl::ShootableMapObject *pObj) { if (pObj) centerOnTile(pObj->position()); }
+    void setActiveZ(int z) override;
+    void setZoom(float z) override;
 
     // Callbacks for status updates
     using StatusCallback = std::function<void(const std::string &coords, const std::string &tileInfo, const std::string &hoverInfo)>;
@@ -179,13 +114,10 @@ public:
 
     using EntitySelectedCallback = std::function<void(rs_knl::ShootableMapObject *pObj)>;
     void setEntitySelectedCallback(EntitySelectedCallback cb) { entitySelectedCallback_ = cb; }
-    rs_knl::ShootableMapObject* selectedEntity() const { return targetSelected_; }
-    bool hasSelectedEntity() const { return targetSelected_ != nullptr; }
     rs_knl::PedInstance* getActiveRoutePed() const;
-    void setSelectedEntity(rs_knl::ShootableMapObject *pObj) {
-        targetSelected_ = pObj;
-        if (targetSelected_) hasSelectedTile_ = false;
-        InvalidateRect(hWnd_, nullptr, FALSE);
+    void setSelectedEntity(rs_knl::ShootableMapObject *pObj) override {
+        if (pObj) hasSelectedTile_ = false;
+        MapScene::setSelectedEntity(pObj);
     }
 
     void clearEntityReferences(rs_knl::ShootableMapObject *pObj) {
@@ -299,8 +231,11 @@ public:
     }
 
     // Static route & vehicle state helpers
-    static rs_knl::Vehicle* findAssignedVehicleForPed(rs_knl::Mission *pMission, rs_knl::PedInstance *p);
     static rs_knl::Vehicle* getPedVehicleAtStep(rs_knl::Mission *pMission, rs_knl::PedInstance *p, size_t stepLimit);
+
+protected:
+    void viewChanged() override { if (hWnd_) InvalidateRect(hWnd_, nullptr, FALSE); }
+    bool isDragged(const rs_knl::PedInstance *p) const override { return isDraggingEntity_ && targetSelected_ == p; }
 
 private:
     static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -316,21 +251,15 @@ private:
 
     void recreateDIB(int w, int h);
     void renderMapToDIB();
-    rs_knl::TilePoint screenToMapPoint(int sx, int sy) const;
-    rs_knl::TilePoint screenToMapPointAtZ(int sx, int sy, int targetZ) const;
     rs_knl::TilePoint resolveWalkableTilePoint(int sx, int sy, int referenceZ, bool isVehicle = false) const;
     int getReferenceZForRouteStep(rs_knl::PedInstance *pPed, size_t stepIdx, rs_knl::Vehicle *veh) const;
-    rs_knl::ShootableMapObject* hitTestEntityAtScreen(int sx, int sy) const;
-    std::vector<rs_knl::ShootableMapObject*> hitTestAllEntitiesAtScreen(int sx, int sy) const;
-    rs_knl::TilePoint pickTileAtScreen(int sx, int sy) const;
-    bool findTileAtScreen(int sx, int sy, rs_knl::TilePoint *outTile = nullptr) const;
-    POINT mapPointToScreen(const rs_knl::TilePoint &tp) const;
-    POINT entityPointToScreen(const rs_knl::TilePoint &tp) const;
 
-    void drawDiamondOutline(uint32_t *buf, int bw, int bh, int sx, int sy, uint32_t color);
-    void drawDiamondOutlineAlpha(uint32_t *buf, int bw, int bh, int sx, int sy, uint32_t color, uint8_t alpha);
+    // The drawing code uses the GDI type
+    static POINT toPoint(const Point2D &p) { return { p.x, p.y }; }
+    POINT mapPointToScreen(const rs_knl::TilePoint &tp) const { return toPoint(MapScene::mapPointToScreen(tp)); }
+    POINT entityPointToScreen(const rs_knl::TilePoint &tp) const { return toPoint(MapScene::entityPointToScreen(tp)); }
+
     void drawDashedDiamondOutline(uint32_t *buf, int bw, int bh, int sx, int sy, uint32_t color);
-    void drawSmallDashedDiamond(uint32_t *buf, int bw, int bh, int sx, int sy, uint32_t color);
     void drawBoxFillOutline(uint32_t *buf, int bw, int bh);
     bool getEntityPlacementAnim(uint16_t &animId, int &frameId, int &heightPx) const;
     static bool isEntityPlaceTool(ViewportTool t) {
@@ -344,7 +273,6 @@ private:
                 t == ViewportTool::BoxFill ||
                 isEntityPlaceTool(t));
     }
-    void draw3DBoundingBox(uint32_t *buf, int bw, int bh, const rs_knl::TilePoint &pos, int heightPx, uint32_t wireColor, bool extendsUpward = true);
     void drawHoverWiregridColumn(uint32_t *buf, int bw, int bh, const rs_knl::TilePoint &pos);
     void drawSelectionBadges(HDC hdcMem);
     void drawRouteOverlay(HDC hdcMem);
@@ -353,59 +281,17 @@ private:
     void drawEntityStatsOverlay(HDC hdcMem);
     int hitTestWaypointAtScreen(int sx, int sy, const std::vector<rs_knl::ScriptStep> &steps) const;
 
-    int getHighestRoofZ(int tx, int ty, int tz) const;
-    bool isEntityForegroundObscured(const rs_knl::MapObject *obj, int drawTx, int drawTy, int drawZ) const;
-    rs_knl::Vehicle* findAssignedVehicleForPed(rs_knl::PedInstance *p) const;
     int getHighestTileZ(int tx, int ty) const;
 
-    struct ObscuredOverlayItem {
-        const rs_knl::MapObject *obj = nullptr;
-        int groundAnchorX = 0;
-        int groundAnchorY = 0;
-        int roofAnchorX = 0;
-        int roofAnchorY = 0;
-        int groundZ = 0;
-        int roofZ = 0;
-        uint32_t outlineCol = 0;
-        bool isSelected = false;
-        bool isHovered = false;
-        bool isVehicle = false;
-        int squadSpawnIdx = -1;
-    };
-
-    std::vector<ObscuredOverlayItem> obscuredOverlays_;
     HWND hWnd_ = nullptr;
-    rs_knl::Mission *pMission_ = nullptr;
-    int missionId_ = 1;
     EditorCommandStack *pCommandStack_ = nullptr;
 
     // DIB Section
     HBITMAP hDIB_ = nullptr;
     uint32_t *pDIBBits_ = nullptr;
-    int dibWidth_ = 0;
-    int dibHeight_ = 0;
 
-    // Camera & Zoom
-    int cameraX_ = 0;
-    int cameraY_ = 0;
-    float zoom_ = 1.0f;
-    int activeZ_ = 0;
-    int explicitSelectedZ_ = 0;
-    bool autoLayerSwitchingEnabled_ = true;
-    bool manualLayerOverride_ = false;
-    bool isolateActiveZ_ = false;
-
-    // Filters & Stats display
+    // Stats display
     bool showStats_ = false;
-    bool filterBuildings_ = true;
-    bool filterVehicles_ = true;
-    bool filterCivilians_ = true;
-    bool filterPolice_ = true;
-    bool filterGuards_ = true;
-    bool filterCriminals_ = true;
-    bool filterAgents_ = true;
-    bool filterWeapons_ = true;
-
     // Panning state
     bool isPanning_ = false;
     POINT panStartMouse_ = {0, 0};
@@ -443,9 +329,7 @@ private:
     rs_knl::Weapon::WeaponType weaponTypeToPlace_ = rs_knl::Weapon::Pistol;
 
     // Hover, Selection & Dragging
-    rs_knl::TilePoint currentTilePos_;
     rs_knl::ShootableMapObject *targetHovered_ = nullptr;
-    rs_knl::ShootableMapObject *targetSelected_ = nullptr;
     bool isDraggingEntity_ = false;
     bool hasDraggedEntity_ = false;
     POINT dragStartMouse_ = {0, 0};

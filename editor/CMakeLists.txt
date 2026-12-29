@@ -33,6 +33,13 @@ add_library(rs_editor_core STATIC
     core/objective_factory.cpp
     core/objective_factory.h
     core/playtest_loadout.h
+    graphics/bitmap.h
+    graphics/map_scene.cpp
+    graphics/map_scene.h
+    graphics/sprite_rasterizer.cpp
+    graphics/sprite_rasterizer.h
+    graphics/tile_rasterizer.cpp
+    graphics/tile_rasterizer.h
 )
 
 target_compile_definitions(rs_editor_core PUBLIC NOMINMAX UNICODE _UNICODE)
@@ -71,8 +78,6 @@ set(WIN_EDITOR_SOURCES
     dialogs/save_mission_as_dialog.cpp
     dialogs/ai_tactics_dialog.cpp
     graphics/icon_manager.cpp
-    graphics/sprite_rasterizer.cpp
-    graphics/tile_rasterizer.cpp
     graphics/win_bitmap.cpp
     views/art_panel.cpp
     views/main_window.cpp
@@ -91,10 +96,7 @@ set(WIN_EDITOR_HEADERS
     dialogs/playtest_loadout_dialog.h
     dialogs/save_mission_as_dialog.h
     dialogs/ai_tactics_dialog.h
-    graphics/bitmap.h
     graphics/icon_manager.h
-    graphics/sprite_rasterizer.h
-    graphics/tile_rasterizer.h
     graphics/win_bitmap.h
     views/art_panel.h
     views/main_window.h
