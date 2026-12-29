@@ -869,3 +869,136 @@ TEST_CASE("A full disk is reported", "[editor][save][requires-data]") {
     CHECK_FALSE(session.mission()->map()->exportBinary(pFullDisk));
     CHECK_FALSE(rs_knl::MissionManager::exportMissionToBinary(session.mission(), 1, pFullDisk));
 }
+
+TEST_CASE("The copy of an original mission has the same content", "[editor][save][requires-data]") {
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the copies");
+        return;
+    }
+
+    DataFolderGuard guard;
+    MissionSession session;
+    std::string error;
+    REQUIRE(session.loadData(dataDir, error));
+    auto describeAll = [&session] {
+        std::vector<std::string> lines = describe(*session.mission());
+        lines.push_back(std::format("map {}, {} objectives", session.mission()->map()->id(), session.mission()->numObjectives()));
+        return lines;
+    };
+    auto tiles = [&session] {
+        rs_knl::Map *pMap = session.mission()->map();
+        std::vector<int> ids{ pMap->maxTx(), pMap->maxTy(), pMap->maxTz() };
+        for (int i = 0; i < pMap->maxTx() * pMap->maxTy() * pMap->maxTz(); ++i) {
+            const int column = i / pMap->maxTz();
+            ids.push_back(pMap->getTileIdAt(column % pMap->maxTx(), column / pMap->maxTx(), i % pMap->maxTz()));
+        }
+        return ids;
+    };
+
+    const Files before = readFolder(dataDir);
+    for (int id = 1; id <= 50; ++id) {
+        INFO("Mission " << id);
+        rs_utl::File::setOriginalDataFolder(dataDir);
+        REQUIRE(session.openMission(id, error));
+        const std::vector<std::string> expected = describeAll();
+        const std::vector<int> expectedTiles = tiles();
+        TempFolder copy("resynd_mission_copy_test");
+        REQUIRE_NOTHROW(session.exportCopy(copy.path()));
+        checkLines(describeAll(), expected);
+        for (const char *language : { "", "1", "2", "3" }) {
+            const std::string name = std::format("miss{}{:02}.dat", language, id);
+            const std::string briefing = readFile(copy.path() / name);
+            CHECK_FALSE(briefing.empty());
+            CHECK((briefing == readFile(rs_utl::File::resolveIgnoreCase(dataDir, name))));
+        }
+
+        rs_utl::File::setOriginalDataFolder(copy.path().string());
+        REQUIRE(session.openMission(id, error));
+        checkLines(describeAll(), expected);
+        CHECK((tiles() == expectedTiles));
+    }
+    CHECK(changedFiles(before, readFolder(dataDir)).empty());
+}
+
+TEST_CASE("A copy of the mission does not change the next save", "[editor][save][requires-data]") {
+    using namespace rs_win_editor;
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the save after a copy");
+        return;
+    }
+
+    DataFolderGuard guard;
+    MissionSession session;
+    std::string error, problem;
+    // With weapons on the ground, vehicles and trains
+    const int id = GENERATE(1, 5, 17, 31);
+    INFO("Mission " << id);
+
+    Files expected;
+    for (const bool hasCopy : { false, true }) {
+        TempFolder folder("resynd_mission_save_test");
+        copyData(dataDir, folder);
+        const Files before = readFolder(folder.path());
+        REQUIRE(session.loadData(folder.path().string(), error));
+        REQUIRE(session.openMission(id, error));
+        auto makeCopy = [&] {
+            if (!hasCopy) return;
+            const SaveTarget target = session.currentTarget();
+            const bool wasModified = session.isModified();
+            TempFolder copy("resynd_mission_copy_test");
+            session.validate();
+            session.exportCopy(copy.path());
+            CHECK(session.isModified() == wasModified);
+            CHECK(session.currentTarget().folder == target.folder);
+            CHECK(changedFiles(before, readFolder(folder.path())).empty());
+        };
+
+        makeCopy();
+        paintTile(session);
+        movePed(session);
+        REQUIRE(placeEntity(session.commands(), *session.mission(), { &entityTemplates(EntityKind::Weapon).front() }, TilePoint(60, 60, 2), problem) != nullptr);
+        makeCopy();
+        session.commands().undo();
+        makeCopy();
+        REQUIRE(session.save(session.currentTarget(), error));
+        CHECK_FALSE(session.isModified());
+
+        const Files saved = readFolder(folder.path());
+        CHECK(changedFiles(before, saved).size() == 2);
+        if (hasCopy) CHECK(changedFiles(expected, saved).empty());
+        expected = saved;
+    }
+}
+
+TEST_CASE("A copy that can not be written is reported", "[editor][save][requires-data]") {
+    const std::string dataDir = getTestVanillaDataFolder();
+    if (dataDir.empty()) {
+        SUCCEED("Isolated ./test original data folder not present; skipping the failed copy");
+        return;
+    }
+
+    DataFolderGuard guard;
+    TempFolder folder("resynd_mission_copy_test");
+    MissionSession session;
+    std::string error;
+    CHECK_THROWS(session.exportCopy(folder.path()));
+    REQUIRE(session.loadData(dataDir, error));
+    REQUIRE(session.openMission(1, error));
+    CHECK_THROWS(session.exportCopy(folder.path() / "missing"));
+    // The level and the map are complete when the first briefing fails
+    fs::create_directory(folder.path() / "miss01.dat");
+    CHECK_THROWS(session.exportCopy(folder.path()));
+    CHECK(readFolder(folder.path()).size() == 1);
+    CHECK(session.currentTarget().folder == fs::path(dataDir));
+
+    // More characters than the format of the level can hold
+    rs_knl::Mission *pMission = session.mission();
+    for (int i = 0; i <= 256; ++i) {
+        pMission->addPed(new rs_knl::PedInstance(static_cast<uint16_t>(i), pMission->map(), rs_knl::PedInstance::kPedTypeCivilian, false, 128));
+    }
+    fs::remove(folder.path() / "miss01.dat");
+    CHECK_THROWS(session.exportCopy(folder.path()));
+    CHECK(fs::is_empty(folder.path()));
+}
