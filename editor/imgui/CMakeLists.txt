@@ -45,6 +45,8 @@ target_link_libraries(rs_imgui PUBLIC SDL3::SDL3)
 
 # Without user interface, so that the tests can use it
 add_library(rs_imgui_editor_core STATIC
+    editing_scene.cpp
+    editing_scene.h
     mission_session.cpp
     mission_session.h
 )
