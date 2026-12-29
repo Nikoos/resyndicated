@@ -37,6 +37,7 @@
 #include "bitmap.h"
 #include "map_view.h"
 #include "mission_session.h"
+#include "playtest.h"
 
 namespace rs_imgui_editor {
 
@@ -98,6 +99,7 @@ private:
     void showStatusBar();
     void showOpenDialog();
     void showSaveDialog();
+    void showPlaytestDialog();
     void showUnsavedDialog();
     void showErrorDialog();
 
@@ -106,6 +108,9 @@ private:
     void loadMission(int missionId);
     void startSaving(bool isSaveAs);
     void save();
+    //! Checks the mission, then starts the game or shows the mistakes
+    void preparePlaytest();
+    void startPlaytest();
     void updateTitle();
     TexturePtr createTexture(const rs_win_editor::Bitmap &image);
     SDL_Texture *tileTexture(uint8_t tileId);
@@ -135,6 +140,7 @@ private:
     //! Some weapons only exist in this expansion
     bool hasAmericanRevolt_ = false;
 
+    Playtest playtest_{ Playtest::findGame() };
     SaveForm saveForm_;
     //! What to do once the changes are saved or given up
     std::function<void()> nextAction_;
@@ -142,9 +148,11 @@ private:
     //! or open a system dialog which has its own event loop.
     std::function<void()> readyAction_;
     rs_win_editor::ValidationReport report_;
+    rs_win_editor::ValidationReport playtestReport_;
     bool isValidationOpen_ = false;
     bool mustShowOpenDialog_ = false;
     bool mustShowSaveDialog_ = false;
+    bool mustShowPlaytestDialog_ = false;
     bool mustShowUnsavedDialog_ = false;
     bool isRunning_ = true;
 };

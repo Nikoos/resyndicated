@@ -50,9 +50,11 @@ add_library(rs_imgui_editor_core STATIC
     editing_scene.h
     mission_session.cpp
     mission_session.h
+    playtest.cpp
+    playtest.h
 )
 target_include_directories(rs_imgui_editor_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(rs_imgui_editor_core PUBLIC rs_editor_core PRIVATE resynd_warnings)
+target_link_libraries(rs_imgui_editor_core PUBLIC rs_editor_core PRIVATE resynd_warnings SDL3::SDL3)
 
 add_executable(resynd_editor_imgui
     main.cpp
@@ -64,4 +66,5 @@ add_executable(resynd_editor_imgui
 target_link_libraries(resynd_editor_imgui PRIVATE resynd_warnings rs_imgui_editor_core rs_imgui)
 # The bundled data is copied there
 set_target_properties(resynd_editor_imgui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/editor")
-add_dependencies(resynd_editor_imgui bundle_resynd_data)
+# The editor starts the game to test a mission
+add_dependencies(resynd_editor_imgui bundle_resynd_data resynd_game)

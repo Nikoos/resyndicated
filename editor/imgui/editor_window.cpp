@@ -65,12 +65,15 @@ namespace {
 constexpr const char *kTitle = "ReSyndicated Editor - " RS_VERSION_STRING;
 constexpr const char *kOpenDialog = "Open mission";
 constexpr const char *kSaveDialog = "Save mission";
+constexpr const char *kPlaytestDialog = "Test mission";
 constexpr const char *kUnsavedDialog = "Unsaved changes";
 constexpr const char *kErrorDialog = "Error";
 //! Dear ImGui spreads fast key presses and clicks over several frames, and fades the background of the dialogs.
 //! So the window is still drawn for a while after the last event, in frames and in milliseconds.
 constexpr int kFramesAfterEvent = 10;
 constexpr Uint64 kTimeAfterEvent = 500;
+//! Time between two checks that the game still runs, in milliseconds
+constexpr Sint32 kPlaytestCheckTime = 250;
 
 struct Filter {
     const char *label;
@@ -309,6 +312,22 @@ void EditorWindow::save() {
     nextAction_ = nullptr;
 }
 
+void EditorWindow::preparePlaytest() {
+    pMapView_->cancel();
+    if (!session_.mission()) return;
+
+    playtestReport_ = session_.validate();
+    if (playtest_.isRunning() || !playtestReport_.hasIssues()) {
+        startPlaytest();
+    } else {
+        mustShowPlaytestDialog_ = true;
+    }
+}
+
+void EditorWindow::startPlaytest() {
+    playtest_.start(session_, error_);
+}
+
 void EditorWindow::updateTitle() {
     std::string title = kTitle;
     if (session_.mission()) {
@@ -376,7 +395,8 @@ void EditorWindow::run() {
     while (isRunning_) {
         // Nothing moves on the map, so sleep until something happens
         const bool isIdle = framesToDraw <= 0 && SDL_GetTicks() - lastEventTime > kTimeAfterEvent;
-        if (processEvents(isIdle)) {
+        const bool hasEvent = processEvents(isIdle);
+        if (playtest_.update(error_) || hasEvent) {
             framesToDraw = kFramesAfterEvent;
             lastEventTime = SDL_GetTicks();
         }
@@ -388,7 +408,15 @@ void EditorWindow::run() {
 
 bool EditorWindow::processEvents(bool wait) {
     SDL_Event event;
-    bool hasEvent = wait ? SDL_WaitEvent(&event) : SDL_PollEvent(&event);
+    bool hasEvent = false;
+    if (!wait) {
+        hasEvent = SDL_PollEvent(&event);
+    } else if (playtest_.isRunning()) {
+        // The end of the game is not an event
+        hasEvent = SDL_WaitEventTimeout(&event, kPlaytestCheckTime);
+    } else {
+        hasEvent = SDL_WaitEvent(&event);
+    }
     const bool hadEvents = hasEvent;
     while (hasEvent) {
         ImGui_ImplSDL3_ProcessEvent(&event);
@@ -414,6 +442,7 @@ void EditorWindow::drawFrame() {
     showOpenDialog();
     showUnsavedDialog();
     showSaveDialog();
+    showPlaytestDialog();
     showErrorDialog();
     updateTitle();
 
@@ -433,6 +462,7 @@ void EditorWindow::handleShortcuts() {
     if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_S)) startSaving(false);
     if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_Comma)) leaveMission([this]() { chooseDataFolder(); });
     if (isKeyPressed(ImGuiMod_Ctrl | ImGuiKey_Q)) quit();
+    if (isKeyPressed(ImGuiKey_F5)) preparePlaytest();
 
     if (isKeyRepeated(ImGuiMod_Ctrl | ImGuiKey_Z)) pMapView_->undo();
     if (isKeyRepeated(ImGuiMod_Ctrl | ImGuiKey_Y)) pMapView_->redo();
@@ -490,11 +520,14 @@ void EditorWindow::showMenuBar() {
         if (ImGui::MenuItem("Raise", "Shift+PgUp", false, hasSelection)) pMapView_->moveSelection(1);
         if (ImGui::MenuItem("Lower", "Shift+PgDn", false, hasSelection)) pMapView_->moveSelection(-1);
         if (ImGui::MenuItem("Deselect", "Esc", false, hasSelection)) pMapView_->clearSelection();
-        ImGui::Separator();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Mission", hasMission)) {
         if (ImGui::MenuItem("Validate Mission")) {
             report_ = session_.validate();
             isValidationOpen_ = true;
         }
+        if (ImGui::MenuItem("Test in the Game...", "F5", false, !playtest_.isRunning())) preparePlaytest();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View", hasMission)) {
@@ -758,6 +791,7 @@ void EditorWindow::showStatusBar() {
         const rs_knl::TilePoint &tile = pMapView_->target();
         text += std::format("   TX:{:02} TY:{:02} TZ:{:02}", tile.tx, tile.ty, tile.tz);
     }
+    if (playtest_.isRunning()) text += "   The game is running";
     ImGui::AlignTextToFramePadding();
     showText(text);
 }
@@ -839,6 +873,30 @@ void EditorWindow::showSaveDialog() {
     } else if (isCanceled) {
         nextAction_ = nullptr;
     }
+}
+
+void EditorWindow::showPlaytestDialog() {
+    if (!beginDialog(kPlaytestDialog, mustShowPlaytestDialog_, error_.empty())) return;
+
+    const bool hasErrors = playtestReport_.hasErrors();
+    showText(hasErrors ? "The mission can not be tested before its errors are corrected."
+                       : "The mission may not work as expected in the game.");
+    const ImVec2 size(ImGui::GetFontSize() * 34.0f, ImGui::GetFontSize() * 10.0f);
+    if (ImGui::BeginChild("issues", size, ImGuiChildFlags_Borders)) {
+        if (const auto *pIssue = showIssues(playtestReport_)) pMapView_->centerOnTile(pIssue->position);
+    }
+    ImGui::EndChild();
+
+    bool isConfirmed = false;
+    if (!hasErrors) {
+        isConfirmed = ImGui::Button("Test anyway");
+        ImGui::SameLine();
+    }
+    const bool isClosed = ImGui::Button(hasErrors ? "Close" : "Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (isConfirmed || isClosed) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+
+    if (isConfirmed) startPlaytest();
 }
 
 void EditorWindow::showOpenDialog() {
