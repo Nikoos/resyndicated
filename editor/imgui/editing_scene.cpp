@@ -27,6 +27,7 @@
 #include <memory>
 #include <utility>
 
+#include "sprite_rasterizer.h"
 #include "tile_rasterizer.h"
 #include "rs-kernel/model/vehicle.h"
 
@@ -107,6 +108,11 @@ void EditingScene::setBrush(uint8_t tileId) {
     viewChanged();
 }
 
+void EditingScene::setPlacement(const EntityPlacement &placement) {
+    placement_ = placement;
+    viewChanged();
+}
+
 void EditingScene::setLayerAutomatic(bool isAutomatic) {
     cancel();
     if (!isAutomatic) setActiveZ(activeZ());
@@ -119,10 +125,14 @@ int EditingScene::highestTileZ() const {
     return std::max(mission()->map()->maxTz() - 2, 0);
 }
 
-bool EditingScene::isOnMap(const TilePoint &tile) const {
+int EditingScene::highestTargetZ() const {
+    return tool_ == Tool::Place ? mission()->map()->maxTz() - 1 : highestTileZ();
+}
+
+bool EditingScene::isOnMap(const TilePoint &tile, int highestZ) const {
     const rs_knl::Map *pMap = mission()->map();
     return tile.tx >= 0 && tile.tx < pMap->maxTx() && tile.ty >= 0 && tile.ty < pMap->maxTy() && tile.tz >= 0 &&
-           tile.tz <= highestTileZ();
+           tile.tz <= highestZ;
 }
 
 int EditingScene::tileIdAt(const TilePoint &tile) const {
@@ -243,19 +253,21 @@ void EditingScene::updateTarget(int x, int y) {
     const TilePoint previous = currentTilePos_;
     const bool hadTarget = hasTarget_;
 
-    if (isPaintingTool()) {
+    if (isLayerTool()) {
         // A stroke or a box stays on the layer where it began
         if (drag_ == Drag::None) {
             TilePoint tile;
             if (isSliceView()) {
                 // The slice must not move with the mouse
-                currentTilePos_ = pointAt(x, y, std::min(activeZ(), highestTileZ()));
+                currentTilePos_ = pointAt(x, y, std::min(activeZ(), highestTargetZ()));
             } else if (isLayerAutomatic() && findTileAtScreen(x, y, &tile)) {
                 // On top of what is under the mouse
-                activeZ_ = std::min(tile.tz + 1, highestTileZ());
-                currentTilePos_ = TilePoint(tile.tx, tile.ty, activeZ_);
+                activeZ_ = std::min(tile.tz + 1, highestTargetZ());
+                // An entity can be anywhere on the tile
+                const TilePoint point = pointAt(x, y, tile.tz);
+                currentTilePos_ = TilePoint(tile.tx, tile.ty, activeZ_, point.ox, point.oy);
             } else {
-                activeZ_ = std::min(explicitSelectedZ(), highestTileZ());
+                activeZ_ = std::min(explicitSelectedZ(), highestTargetZ());
                 currentTilePos_ = pointAt(x, y, activeZ_);
             }
         } else {
@@ -264,14 +276,15 @@ void EditingScene::updateTarget(int x, int y) {
             currentTilePos_.tx += dragStart_.tx - pressPoint_.tx;
             currentTilePos_.ty += dragStart_.ty - pressPoint_.ty;
         }
-        hasTarget_ = isOnMap(currentTilePos_);
+        hasTarget_ = isOnMap(currentTilePos_, highestTargetZ());
     } else {
         TilePoint tile;
         hasTarget_ = findTileAtScreen(x, y, &tile);
         if (hasTarget_) currentTilePos_ = tile;
     }
 
-    if (hasTarget_ != hadTarget || !isSameCell(previous, currentTilePos_)) {
+    const bool isSame = tool_ == Tool::Place ? isSamePosition(previous, currentTilePos_) : isSameCell(previous, currentTilePos_);
+    if (hasTarget_ != hadTarget || !isSame) {
         viewChanged();
     }
 }
@@ -323,6 +336,12 @@ void EditingScene::press(int x, int y) {
         drag_ = tool_ == Tool::Pencil ? Drag::Stroke : Drag::Box;
         if (drag_ == Drag::Stroke) paintCell(currentTilePos_.tx, currentTilePos_.ty);
         break;
+    case Tool::Place:
+        if (!hasTarget_ || !placement_.pTemplate) return;
+        if (auto *pPlaced = placeEntity(commands_, *mission(), placement_, currentTilePos_, problem_)) {
+            setSelectedEntity(pPlaced);
+        }
+        break;
     }
     viewChanged();
 }
@@ -368,7 +387,7 @@ void EditingScene::setDraggedPosition(const TilePoint &position) {
 void EditingScene::dragEntity(int x, int y) {
     const TilePoint position = translate(dragStart_, pressPoint_, pointAt(x, y, dragStart_.tz));
     const rs_knl::Map *pMap = mission()->map();
-    if (position.tx >= 0 && position.tx < pMap->maxTx() && position.ty >= 0 && position.ty < pMap->maxTy()) {
+    if (rs_win_editor::isEntityPosition(*pMap, position.tx, position.ty)) {
         setDraggedPosition(position);
     }
 }
@@ -464,6 +483,16 @@ void EditingScene::renderTilePreview(uint32_t *pixels, const TilePoint &tile, ui
     drawDiamondOutline(pixels, viewWidth(), viewHeight(), center.x, center.y, color);
 }
 
+void EditingScene::renderEntityPreview(uint32_t *pixels) {
+    const Point2D anchor = entityPointToScreen(currentTilePos_);
+    // The agents wear the color of their faction
+    int factionId = -1;
+    if (isAgent(*placement_.pTemplate)) factionId = placement_.isPlayerAgent ? 0 : placement_.factionId;
+    SpriteRasterizer::instance().drawAnimFrame(pixels, viewWidth(), viewHeight(), placementAnimation(placement_), 0,
+                                               anchor.x, anchor.y, zoom(), kPreviewAlpha, factionId);
+    drawDiamondOutline(pixels, viewWidth(), viewHeight(), anchor.x, anchor.y, kPaintColor);
+}
+
 void EditingScene::renderOverlays(uint32_t *pixels) {
     if (!mission()) return;
     renderSelectedEntityBox(pixels);
@@ -486,6 +515,8 @@ void EditingScene::renderOverlays(uint32_t *pixels) {
         }
     } else if (isPaintingTool() && hasTarget_) {
         renderTilePreview(pixels, currentTilePos_, drag_ == Drag::None ? brush_ : 0, kPaintColor);
+    } else if (tool_ == Tool::Place && hasTarget_ && placement_.pTemplate) {
+        renderEntityPreview(pixels);
     }
 }
 

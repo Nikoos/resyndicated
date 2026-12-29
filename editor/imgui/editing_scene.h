@@ -25,9 +25,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "editor_commands.h"
+#include "entity_placement.h"
 #include "map_scene.h"
 
 namespace rs_imgui_editor {
@@ -36,7 +39,8 @@ enum class Tool {
     SelectEntity,
     SelectTile,
     Pencil,
-    BoxFill
+    BoxFill,
+    Place
 };
 
 /*!
@@ -56,6 +60,15 @@ public:
     Tool tool() const { return tool_; }
     void setTool(Tool tool);
     bool isPaintingTool() const { return tool_ == Tool::Pencil || tool_ == Tool::BoxFill; }
+
+    //! True for the tools that work on a layer, automatic or not, instead of what is under the mouse
+    bool isLayerTool() const { return isPaintingTool() || tool_ == Tool::Place; }
+
+    const rs_win_editor::EntityPlacement &placement() const { return placement_; }
+    //! Sets the entity that the Place tool adds
+    void setPlacement(const rs_win_editor::EntityPlacement &placement);
+    //! Returns why the last entity could not be placed, only once. Empty if there was no problem.
+    std::string takeProblem() { return std::exchange(problem_, {}); }
 
     uint8_t brush() const { return brush_; }
     //! Sets the tile that the painting tools use
@@ -103,7 +116,10 @@ private:
 
     //! The layers that are saved: the top one of the map is only used by the game
     int highestTileZ() const;
-    bool isOnMap(const rs_knl::TilePoint &tile) const;
+    bool isOnMap(const rs_knl::TilePoint &tile) const { return isOnMap(tile, highestTileZ()); }
+    bool isOnMap(const rs_knl::TilePoint &tile, int highestZ) const;
+    //! The entities can be on the top layer
+    int highestTargetZ() const;
     int tileIdAt(const rs_knl::TilePoint &tile) const;
     bool run(std::unique_ptr<rs_win_editor::IEditorCommand> pCommand);
     //! Clears the selection if the last undo or redo removed it from the mission
@@ -119,11 +135,14 @@ private:
     void setDraggedPosition(const rs_knl::TilePoint &position);
     void extendStroke();
     void paintCell(int tx, int ty);
+    void renderEntityPreview(uint32_t *pixels);
     void renderTilePreview(uint32_t *pixels, const rs_knl::TilePoint &tile, uint8_t tileId, uint32_t color);
 
     rs_win_editor::EditorCommandStack &commands_;
     Tool tool_ = Tool::SelectEntity;
     uint8_t brush_;
+    rs_win_editor::EntityPlacement placement_;
+    std::string problem_;
     bool hasTarget_ = false;
 
     bool hasSelectedTile_ = false;

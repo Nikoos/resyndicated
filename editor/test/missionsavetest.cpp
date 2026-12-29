@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "editor_commands.h"
+#include "entity_placement.h"
 #include "file_transaction.h"
 #include "mission_session.h"
 #include "testcase.h"
@@ -264,6 +265,38 @@ TEST_CASE("A mission is saved", "[editor][save][requires-data]") {
         CHECK(reopened.tx == position.tx);
         CHECK(reopened.ty == position.ty);
         CHECK(reopened.tz == position.tz);
+    }
+
+    SECTION("All kinds of entities can be placed") {
+        using namespace rs_win_editor;
+        REQUIRE(session.save(current, error));
+        const Files saved = readFolder(folder.path());
+        rs_knl::Mission *m = session.mission();
+        const EntityKind kind = GENERATE(EntityKind::Actor, EntityKind::Vehicle, EntityKind::Static, EntityKind::Weapon);
+        auto count = [](rs_knl::Mission *pMission) {
+            return pMission->numPeds() + pMission->numVehicles() + pMission->numStatics() + pMission->numWeaponsOnGround();
+        };
+        const size_t oldCount = count(m);
+        for (const EntityTemplate &entity : entityTemplates(kind)) {
+            if (kind == EntityKind::Weapon && rs_knl::Weapon::isAmericanRevoltOnly(static_cast<rs_knl::Weapon::WeaponType>(entity.typeId))) continue;
+            INFO(entity.name);
+            std::string problem;
+            CHECK(placeEntity(session.commands(), *m, { &entity }, TilePoint(60, 60, 2, 10, 20), problem) != nullptr);
+            CHECK(problem.empty());
+        }
+        const size_t newCount = count(m);
+        CHECK(newCount >= oldCount + session.commands().undoCount());
+
+        SECTION("And undone: the file is the same as before") {
+            while (session.commands().canUndo()) REQUIRE(session.commands().undo());
+            REQUIRE(session.save(current, error));
+            CHECK(changedFiles(saved, readFolder(folder.path())).empty());
+        }
+        SECTION("And saved: they are there when the mission is opened again") {
+            REQUIRE(session.save(current, error));
+            REQUIRE(session.openMission(1, error));
+            CHECK(count(session.mission()) == newCount);
+        }
     }
 
     SECTION("The map is not written if it did not change") {

@@ -372,6 +372,57 @@ TEST_CASE_METHOD(SceneFixture, "The painting tools choose the layer", "[editor][
     }
 }
 
+TEST_CASE_METHOD(SceneFixture, "A click places an entity", "[editor][editing][placement]") {
+    scene.setTool(Tool::Place);
+    const Point2D mouse = screen(8, 8, 0);
+
+    SECTION("Without a template, nothing happens") {
+        press(mouse);
+        scene.release();
+        CHECK_FALSE(commands.canUndo());
+        CHECK(scene.takeProblem().empty());
+    }
+    SECTION("On top of the tile under the mouse, and selected") {
+        scene.setPlacement({ &rs_win_editor::entityTemplates(rs_win_editor::EntityKind::Actor).front() });
+        TilePoint under;
+        REQUIRE(scene.findTileAtScreen(mouse.x, mouse.y, &under));
+        hover(mouse);
+        const TilePoint target = scene.target();
+        CHECK(target.tz == under.tz + 1);
+
+        std::vector<uint32_t> pixels(kViewWidth * kViewHeight);
+        scene.renderOverlays(pixels.data());
+        CHECK(std::any_of(pixels.begin(), pixels.end(), [](uint32_t pixel) { return pixel != 0; }));
+
+        press(mouse);
+        scene.release();
+        REQUIRE(mission.get()->numPeds() == 1);
+        CHECK(isSamePosition(mission.get()->ped(0)->position(), target));
+        CHECK(scene.selectedEntity() == mission.get()->ped(0));
+        scene.undo();
+        CHECK(mission.get()->numPeds() == 0);
+        CHECK_FALSE(scene.hasSelection());
+    }
+    SECTION("The top layer can hold entities, but not tiles") {
+        scene.setPlacement({ &rs_win_editor::entityTemplates(rs_win_editor::EntityKind::Actor).front() });
+        startPainting(Tool::Place, kMapHeight - 1);
+        press(screen(8, 8, kMapHeight - 1));
+        REQUIRE(mission.get()->numPeds() == 1);
+        CHECK(mission.get()->ped(0)->tileZ() == kMapHeight - 1);
+    }
+    SECTION("The reason of a refusal is given once") {
+        rs_win_editor::EntityPlacement agent{ &rs_win_editor::entityTemplates(rs_win_editor::EntityKind::Actor).back() };
+        agent.isPlayerAgent = true;
+        scene.setPlacement(agent);
+        for (int i = 0; i < 4; ++i) press(mouse);
+        CHECK(scene.takeProblem().empty());
+        press(mouse);
+        CHECK_FALSE(scene.takeProblem().empty());
+        CHECK(scene.takeProblem().empty());
+        CHECK(commands.undoCount() == 4);
+    }
+}
+
 TEST_CASE_METHOD(SceneFixture, "The box fills a rectangle", "[editor][editing]") {
     const std::vector<int> before = tiles();
     startPainting(Tool::BoxFill, 1);
