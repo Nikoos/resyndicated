@@ -23,7 +23,7 @@ ReSyndicated is a modern, open-source reimplementation of Bullfrog's classic cyb
   </tr>
 </table>
 
-The game and editor are currently only implemented for Windows and macOS. On Windows and macOS the game runs natively. The editor runs natively on Windows and runs through Wine on macOS.
+The game runs natively on Windows, macOS and Linux. The editor runs natively on Windows and through Wine on macOS and Linux.
 
 **Note:** ReSyndicated currently **requires the original game data files** (art, audio, map, mission assets). However, the long term goal of this project is to fully rebuild the original assets to make ReSyndicated no longer reliant on copyrighted files and to "remaster" the game with modern, high resolution graphics while retaining the original game's aesthetics, gameplay, storyline, and missions.
 
@@ -131,6 +131,19 @@ See [`LICENSE.md`](LICENSE.md) for full license text and terms.
 
 4. Upon first run, the game will ask you to select the `DATA` folder from step 2 and will validate the files. Your choice is saved in `~/.resynd/resynd.conf`, and you can change it later via **File → Settings…** (`⌘,`).
 
+### Quick Start (Linux)
+
+1. Install the runtime libraries. SDL3 and SDL3_image must be packaged by your distribution (tested on Ubuntu 26.04 and Fedora 44):
+
+   ```sh
+   sudo apt install libsdl3-0 libsdl3-image0 libpng16-16t64   # Ubuntu
+   sudo dnf install SDL3 SDL3_image libpng                    # Fedora
+   ```
+
+2. Download and extract the latest `ReSyndicated-<version>-linux-x86_64.tar.gz` [release](https://github.com/mork009/resyndicated/releases/) archive. It is built on Ubuntu 26.04: if the game doesn't start on another distribution, follow **Building from Source (Linux)** below.
+
+3. Run `./resynd_game` and select the `DATA` folder from your legal copy of the game. The folder picker needs an XDG desktop portal or `zenity`; without them, use `./resynd_game --data /path/to/DATA`. File names can be uppercase or lowercase.
+
 ---
 
 ### Building from Source (Windows)
@@ -214,6 +227,54 @@ The editor keeps its Windows settings in a dedicated Wine prefix under `~/Librar
 
 ---
 
+### Building from Source (Linux)
+
+#### Prerequisites
+
+A C++20 compiler, CMake (v3.28+), Ninja, Git, and the development packages of SDL3, SDL3_image, libpng, CLI11, utf8cpp and Catch2 (v3):
+
+```sh
+# Ubuntu 26.04+
+sudo apt install git cmake ninja-build g++ libsdl3-dev libsdl3-image-dev libpng-dev libcli11-dev libutfcpp-dev catch2
+
+# Fedora
+sudo dnf install git cmake ninja-build gcc-c++ SDL3-devel SDL3_image-devel libpng-devel cli11-devel utf8cpp-devel catch-devel
+```
+
+The first configuration downloads [libADLMIDI](https://github.com/Wohlstand/libADLMIDI) with Git.
+
+#### Build Instructions
+
+Run these commands from the repository root (use `linux-debug` for a Debug build):
+
+```sh
+cmake --preset linux-release
+cmake --build --preset linux-release
+./build/linux-release/game/resynd_game
+
+# Optional: create a tar.gz archive in build/linux-release/PackageOutput
+cmake --build --preset linux-release --target package
+```
+
+#### Running Unit Tests
+
+```sh
+# Without the original game data
+./build/linux-release/utils/test/test-utils
+./build/linux-release/engine/test/test-engine
+./build/linux-release/kernel/test/test-kernel "~[requires-data]"
+./build/linux-release/game/test/test-game "~[requires-data]"
+
+# Full suite
+RESYND_DATA_DIR="/path/to/DATA" ctest --test-dir build/linux-release --output-on-failure
+```
+
+#### Running the editor on Linux
+
+The editor is a Win32 application. Extract `ReSyndicated-<version>-win-x64.zip` from [Releases](https://github.com/mork009/resyndicated/releases/) and run `wine resynd_editor.exe` with the Wine package of your distribution.
+
+---
+
 ## Audio Subsystem
 
 ReSyndicated features a modern, high-fidelity audio engine powered by native SDL3 audio streams:
@@ -226,7 +287,7 @@ ReSyndicated features a modern, high-fidelity audio engine powered by native SDL
 
 ## Configuration Files & Settings
 
-ReSyndicated stores all persistent settings in a single shared configuration file generated automatically on first launch at `%USERPROFILE%\.resynd\resynd.conf` on Windows or `~/.resynd/resynd.conf` on macOS (or the directory passed via `--conf`):
+ReSyndicated stores all persistent settings in a single shared configuration file generated automatically on first launch at `%USERPROFILE%\.resynd\resynd.conf` on Windows or `~/.resynd/resynd.conf` on macOS and Linux (or the directory passed via `--conf`):
 
 * **`[Paths]`** (shared by both `resynd_game` and `resynd_editor`):
   * `data_dir`: User-configured original Syndicate `DATA` directory.
@@ -249,7 +310,7 @@ ReSyndicated stores all persistent settings in a single shared configuration fil
 
 ### Saved Games
 
-Saved games are stored in `%USERPROFILE%\.resynd\save\` on Windows or `~/.resynd/save/` on macOS (or the custom `save_data_dir` configured in `resynd.conf`).
+Saved games are stored in `%USERPROFILE%\.resynd\save\` on Windows or `~/.resynd/save/` on macOS and Linux (or the custom `save_data_dir` configured in `resynd.conf`).
 
 ---
 
@@ -299,6 +360,23 @@ Saved games are stored in `%USERPROFILE%\.resynd\save\` on Windows or `~/.resynd
   * `Show Tile Coordinates`, `Show Agent Paths`, `Show Stats`, `Allow Panning While Paused`
   * **Cheats**: `Invulnerability`, `Apply All Campaign Cheats`, `Play Any Mission`, `Add Max Funds ($100M)`, `Unlock All Weapons & Upgrades`, `Equip All V3 Upgrades`, `Equip Top Weapons & Items`
 * **Help**: `About`
+
+### Keyboard Shortcuts (Linux)
+
+There is no menu bar on Linux. Its commands are available from the keyboard, with the left `Alt` key:
+
+| Shortcut                      | Command                                                         |
+|:----------------------------- |:--------------------------------------------------------------- |
+| `Ctrl + ,`                    | Change the `DATA` folder                                        |
+| `Ctrl + Q`                    | Quit                                                            |
+| `F11`                         | Toggle fullscreen                                               |
+| `Alt + 1` – `4`               | Window size `1x` to `4x`                                        |
+| `Alt + Z`                     | Cycle map zoom (`0.5x`, `1x`, `1.5x`, `2x`)                     |
+| `Alt + C` / `P` / `S`         | Show tile coordinates / agent paths / stats                     |
+| `Alt + O`                     | Allow panning while paused                                      |
+| `Alt + H`                     | About and list of shortcuts                                     |
+| `Alt + Shift + 1` – `6`       | Campaign cheats, in the order of the **Cheats** menu            |
+| `Alt + Shift + I`             | Invulnerability                                                 |
 
 ### Global Audio Controls
 
