@@ -161,6 +161,7 @@ int BaseApp::run(int argc, char *argv[]) {
         res = run();
     } else {
         LOG(Log::k_FLG_INFO, "Main", "main", ("----- Initializing application failed"))
+        res = 1;
     }
 
     return res;
