@@ -49,6 +49,8 @@ ReSyndicated Editor runs natively on Windows (`resynd_editor.exe`) and on macOS 
 | `--data`          | `<folder>` | Use this `DATA` folder for this run only. The shared settings are not changed. |
 | `-h`, `--help`    | None       | Display command-line options and exit.                                      |
 
+The toolbar has buttons for the most common actions, and their tooltips give the keys. The panel on the right explains the current tool.
+
 | Action                        | Control                                                 |
 |:----------------------------- |:------------------------------------------------------- |
 | Open / close a mission        | `Ctrl+O` / `Ctrl+W`                                     |
