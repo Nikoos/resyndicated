@@ -112,6 +112,20 @@ TEST_CASE("A mission session opens the original missions", "[editor][session][re
     CHECK(session.isDataLoaded());
     CHECK(session.mission() == nullptr);
 
+    SECTION("A validation does not change what is drawn") {
+        for (int id = 1; id <= 50; ++id) {
+            INFO("Mission " << id);
+            REQUIRE(session.openMission(id, error));
+            auto layers = [&session] {
+                std::vector<int> result;
+                for (size_t i = 0; i < session.mission()->numPeds(); ++i) result.push_back(session.mission()->ped(i)->tileZ());
+                return result;
+            };
+            const std::vector<int> before = layers();
+            session.validate();
+            CHECK((layers() == before));
+        }
+    }
     SECTION("Every mission can be opened and drawn") {
         std::vector<int> expectedIds(50);
         std::iota(expectedIds.begin(), expectedIds.end(), 1);

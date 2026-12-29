@@ -193,6 +193,8 @@ bool MissionSession::openMission(int missionId, std::string &error) {
         error = std::format("Mission {} could not be loaded.", missionId);
         return false;
     }
+    // This moves the characters that are above the map. Do it now: validate() must not change what is already drawn.
+    pMission_->buildNavigationGraph();
     missionId_ = missionId;
     folder_ = rs_utl::File::getOriginalDataFolder();
     savedTiles_ = mapTiles();
