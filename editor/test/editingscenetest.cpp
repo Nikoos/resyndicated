@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <functional>
 #include <numeric>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -850,4 +851,173 @@ TEST_CASE("A ped is deleted in a mission with a train as soon as it is open", "[
         REQUIRE(pMission->numPeds() == count);
         CHECK(pMission->ped(count - 1) == pPed);
     }
+}
+
+namespace {
+
+//! Keeps the picture of the map while only the overlays change, as the native editor does
+class KeptMapScene : public EditingScene {
+public:
+    using EditingScene::EditingScene;
+
+    std::vector<uint32_t> draw() {
+        if (std::exchange(isMapOutdated, false)) {
+            map_.resize(kViewWidth * kViewHeight);
+            renderMap(map_.data());
+        }
+        areOverlaysOutdated = false;
+        std::vector<uint32_t> pixels = map_;
+        renderObscuredEntities(pixels.data());
+        renderOverlays(pixels.data());
+        return pixels;
+    }
+
+    //! Draws everything again, without a change to what this scene keeps
+    std::vector<uint32_t> drawAll() const {
+        KeptMapScene copy(*this);
+        std::vector<uint32_t> pixels(kViewWidth * kViewHeight);
+        copy.render(pixels.data());
+        copy.renderOverlays(pixels.data());
+        return pixels;
+    }
+
+    bool isMapOutdated = true;
+    bool areOverlaysOutdated = true;
+
+protected:
+    void viewChanged() override { isMapOutdated = areOverlaysOutdated = true; }
+    void overlaysChanged() override { areOverlaysOutdated = true; }
+
+private:
+    std::vector<uint32_t> map_;
+};
+
+class KeptMapFixture {
+public:
+    KeptMapFixture() : scene(commands) {
+        // Under the roof of a building, and in the open
+        pHidden = mission.addPed(PedInstance::kPedTypeAgent, 8, 8, true);
+        pVisible = mission.addPed(PedInstance::kPedTypeCivilian, 7, 8);
+        scene.setViewSize(kViewWidth, kViewHeight);
+        scene.setMission(mission.get(), 1);
+        scene.centerOnTile(TilePoint(8, 8, 1));
+        scene.setBrush(kBrush);
+        scene.setPlacement({ &rs_win_editor::entityTemplates(rs_win_editor::EntityKind::Vehicle).front() });
+    }
+
+    Point2D screen(int tx, int ty, int tz) const { return scene.mapPointToScreen(TilePoint(tx, ty, tz, 128, 128)); }
+    void hover(const Point2D &p) { scene.hover(p.x, p.y); }
+    void press(const Point2D &p) { scene.press(p.x, p.y); }
+
+    SmallMission mission;
+    PedInstance *pHidden;
+    PedInstance *pVisible;
+    rs_win_editor::EditorCommandStack commands;
+    KeptMapScene scene;
+};
+
+} // namespace
+
+TEST_CASE_METHOD(KeptMapFixture, "The map is only drawn again when it changes", "[editor][editing][scene]") {
+    enum class Change { None, Overlays, Map };
+    auto lastChange = [this] {
+        const Change change = scene.isMapOutdated ? Change::Map : scene.areOverlaysOutdated ? Change::Overlays : Change::None;
+        scene.draw();
+        return change;
+    };
+    const Point2D from = screen(6, 6, 0), to = screen(9, 6, 0);
+
+    SECTION("The mouse moves without a button") {
+        for (const Tool tool : { Tool::SelectEntity, Tool::SelectTile, Tool::Pencil, Tool::BoxFill, Tool::Place }) {
+            INFO("Tool " << static_cast<int>(tool));
+            scene.setTool(tool);
+            hover(from);
+            lastChange();
+            hover(from);
+            CHECK(lastChange() == Change::None);
+            hover(to);
+            CHECK(lastChange() == Change::Overlays);
+        }
+    }
+    SECTION("The preview of a box or of a tile that is moved") {
+        for (const Tool tool : { Tool::BoxFill, Tool::SelectTile }) {
+            INFO("Tool " << static_cast<int>(tool));
+            scene.setTool(tool);
+            hover(from);
+            press(from);
+            lastChange();
+            hover(to);
+            CHECK(lastChange() == Change::Overlays);
+            scene.release();
+            CHECK(lastChange() == Change::Map);
+            scene.undo();
+            CHECK(lastChange() == Change::Map);
+        }
+    }
+    SECTION("A stroke changes the map at once") {
+        scene.setTool(Tool::Pencil);
+        hover(from);
+        press(from);
+        CHECK(lastChange() == Change::Map);
+        hover(to);
+        CHECK(lastChange() == Change::Map);
+        scene.cancel();
+        CHECK(lastChange() == Change::Map);
+    }
+    SECTION("An entity that is moved") {
+        const Point2D ped = scene.entityPointToScreen(pVisible->position());
+        press(ped);
+        REQUIRE(scene.selectedEntity() != nullptr);
+        lastChange();
+        hover({ ped.x + 64, ped.y });
+        CHECK(lastChange() == Change::Map);
+    }
+    SECTION("The camera") {
+        scene.setCamera(scene.camera().x + 5, scene.camera().y);
+        CHECK(lastChange() == Change::Map);
+        scene.zoomIn();
+        CHECK(lastChange() == Change::Map);
+    }
+}
+
+TEST_CASE_METHOD(KeptMapFixture, "A hidden entity stands out under the mouse", "[editor][editing][scene]") {
+    hover(screen(3, 3, 0));
+    const std::vector<uint32_t> before = scene.draw();
+    hover(screen(8, 8, 2));
+    REQUIRE(scene.target().tx == 8);
+    REQUIRE(scene.target().ty == 8);
+    REQUIRE_FALSE(scene.isMapOutdated);
+    const std::vector<uint32_t> after = scene.draw();
+    CHECK((after != before));
+    CHECK((after == scene.drawAll()));
+}
+
+TEST_CASE_METHOD(KeptMapFixture, "The kept map gives the same picture as a complete drawing", "[editor][editing][scene]") {
+    std::minstd_rand random(GENERATE(1u, 2u, 3u, 4u));
+    auto pick = [&random](int count) { return static_cast<int>(random() % static_cast<unsigned>(count)); };
+
+    int numKept = 0;
+    for (int i = 0; i < 400; ++i) {
+        const Point2D mouse{ pick(kViewWidth), pick(kViewHeight) };
+        const int action = pick(16);
+        switch (action) {
+        case 0: scene.setTool(static_cast<Tool>(pick(5))); break;
+        case 1: scene.undo(); break;
+        case 2: scene.redo(); break;
+        case 3: scene.deleteSelection(); break;
+        case 4: scene.moveSelection(pick(3) - 1); break;
+        case 5: scene.setSliceView(!scene.isSliceView()); break;
+        case 6: scene.setActiveZ(pick(kMapHeight)); break;
+        case 7: scene.zoomAt(pick(2) == 0, mouse.x, mouse.y); break;
+        case 8: case 9: scene.press(mouse.x, mouse.y); break;
+        case 10: scene.release(pick(2) == 0); break;
+        // Often over the hidden character
+        case 11: hover(screen(8, 8, 2)); break;
+        default: hover(mouse); break;
+        }
+        if (!scene.isMapOutdated) ++numKept;
+        INFO("Step " << i << ", action " << action);
+        REQUIRE((scene.draw() == scene.drawAll()));
+    }
+    CHECK(numKept > 100);
 }

@@ -93,6 +93,18 @@ inline void writeTileFiles(const TempFolder &folder) {
     folder.write("hpal04.dat", palette);
 }
 
+//! The tiles of the small mission are opaque, so that its roofs hide what is under them
+class SmallTileManager : public MemoryTileManager {
+public:
+    SmallTileManager() {
+        for (const uint8_t id : { kGroundTile, kWallTile, kRoofTile }) {
+            const rs_eng::Tile::EType type = tiles_[id]->type();
+            delete tiles_[id];
+            tiles_[id] = new rs_eng::Tile(id, true, type, { 0, 0 });
+        }
+    }
+};
+
 //! A small mission made of generated tiles: ground everywhere, and some buildings
 class SmallMission {
 public:
@@ -132,7 +144,7 @@ public:
 private:
     DataFolderGuard guard_;
     TempFolder folder_;
-    MemoryTileManager tileManager_;
+    SmallTileManager tileManager_;
     rs_knl::Map map_;
     rs_knl::Mission mission_;
 };
