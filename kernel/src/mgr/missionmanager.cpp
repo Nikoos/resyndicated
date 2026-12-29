@@ -1900,8 +1900,7 @@ bool MissionManager::exportMissionToBinary(Mission *pMission, int missionId, con
                                     st.sub_type == 0x0E || st.sub_type == 0x0F ||
                                     st.sub_type == 0x12 || st.sub_type == 0x13 ||
                                     st.sub_type == 0x15 || st.sub_type == 0x26);
-        uint8_t angle = origS.orientation & 0xC0;
-        bool origNS = (angle == 0x00 || angle == 0x80 || origS.orientation == 0x7E || origS.orientation == 0xFE);
+        bool origNS = Static::isNorthSouth(origS.orientation);
         bool curNS = (s->orientation() == Static::kStaticOrientationNS);
         if (!sameOrigStatic || (hasOrientationField && origNS != curNS)) {
             st.orientation = curNS ? 0x00 : 0x40;

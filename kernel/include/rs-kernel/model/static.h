@@ -45,6 +45,8 @@ class Static : public ShootableMapObject {
 public:
     /*! Const for orientation on North-South axis of Static.*/
     static const int kStaticOrientationNS;
+    //! Tells if this angle of a level file, rounded to a quarter turn, is north or south
+    static bool isNorthSouth(uint8_t angle) { return ((angle + 0x20) & 0x40) == 0; }
     /*! Const for orientation on East-West axis of Static.*/
     static const int kStaticOrientationEW;
 

@@ -58,10 +58,6 @@ Static *Static::loadInstance(uint8_t * data, uint16_t id, Map *pMap)
     uint16_t curanim = rs_utl::READ_LE_UINT16(gamdata->index_current_anim);
     uint16_t baseanim = rs_utl::READ_LE_UINT16(gamdata->index_base_anim);
     uint16_t curframe = rs_utl::READ_LE_UINT16(gamdata->index_current_frame);
-    auto isOrientationNS = [](uint8_t ori) -> bool {
-        uint8_t angle = ori & 0xC0;
-        return (angle == 0x00 || angle == 0x80 || ori == 0x7E || ori == 0xFE);
-    };
 
     switch(gamdata->sub_type) {
         case 0x01:
@@ -91,7 +87,7 @@ Static *Static::loadInstance(uint8_t * data, uint16_t id, Map *pMap)
         case 0x0C: // closed door
         case 0x0D: {
             uint16_t famBase = (baseanim >= 1077 && baseanim <= 1115) ? (1077 + ((baseanim - 1077) / 8) * 8) : baseanim;
-            if (isOrientationNS(gamdata->orientation)) {
+            if (isNorthSouth(gamdata->orientation)) {
                 s = new Door(id, pMap, famBase, Static::kStateDoorClosed);
                 s->setOrientation(kStaticOrientationNS);
                 s->setSize(256, 1, 196);
@@ -105,7 +101,7 @@ Static *Static::loadInstance(uint8_t * data, uint16_t id, Map *pMap)
         case 0x0E: // opening doors, not open
         case 0x0F: {
             uint16_t famBase = (baseanim >= 1077 && baseanim <= 1115) ? (1077 + ((baseanim - 1077) / 8) * 8) : baseanim;
-            if (isOrientationNS(gamdata->orientation)) {
+            if (isNorthSouth(gamdata->orientation)) {
                 s = new Door(id, pMap, famBase, kStateDoorOpening);
                 s->setOrientation(kStaticOrientationNS);
                 s->setSize(256, 1, 196);
@@ -123,7 +119,7 @@ Static *Static::loadInstance(uint8_t * data, uint16_t id, Map *pMap)
             break;
         case 0x12:  // open window
             s = new WindowObj(id, pMap, WindowObj::kStateWindowOpen, curanim - 2);
-            if (isOrientationNS(gamdata->orientation)) {
+            if (isNorthSouth(gamdata->orientation)) {
                 s->setOrientation(kStaticOrientationNS);
             } else {
                 s->setOrientation(kStaticOrientationEW);
@@ -133,7 +129,7 @@ Static *Static::loadInstance(uint8_t * data, uint16_t id, Map *pMap)
             break;
         case 0x13: // closed window
             s = new WindowObj(id, pMap, WindowObj::kStateWindowClosed, curanim);
-            if (isOrientationNS(gamdata->orientation)) {
+            if (isNorthSouth(gamdata->orientation)) {
                 s->setOrientation(kStaticOrientationNS);
             } else {
                 s->setOrientation(kStaticOrientationEW);
@@ -143,7 +139,7 @@ Static *Static::loadInstance(uint8_t * data, uint16_t id, Map *pMap)
             break;
         case 0x15: // damaged window
             s = new WindowObj(id, pMap, WindowObj::kStateWindowDamaged, curanim - 6);
-            if (isOrientationNS(gamdata->orientation)) {
+            if (isNorthSouth(gamdata->orientation)) {
                 s->setOrientation(kStaticOrientationNS);
             } else {
                 s->setOrientation(kStaticOrientationEW);
@@ -237,7 +233,7 @@ Static *Static::loadInstance(uint8_t * data, uint16_t id, Map *pMap)
             // 0x00,0x80 south - north = 0
             // 0x40,0xC0 weast - east = 2
             s = new LargeDoor(id, pMap, curanim);
-            if (isOrientationNS(gamdata->orientation)) {
+            if (isNorthSouth(gamdata->orientation)) {
                 s->setOrientation(kStaticOrientationNS);
                 s->setSize(384, 64, 192);
             } else {
