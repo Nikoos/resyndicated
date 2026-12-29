@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <vector>
 
 #include "smallmission.h"
@@ -155,6 +156,18 @@ TEST_CASE("Tiles are drawn at any scale and place", "[editor][tiles]") {
 
     // Back to a scale that was already used, as when the user zooms in and out
     for (const float scale : { 0.25f, 1.0f, 1.25f, 3.0f, 1.25f, 0.75f }) check(scale);
+
+    // Far away, where the size of the tile can not be added to the position
+    constexpr int kMin = std::numeric_limits<int>::min();
+    constexpr int kMax = std::numeric_limits<int>::max();
+    for (const Point2D place : { Point2D{ kMin, 0 }, Point2D{ 0, kMin }, Point2D{ kMax, 0 }, Point2D{ 0, kMax } }) {
+        for (const float scale : { 1.0f, 1.25f }) {
+            std::vector<uint32_t> pixels = background;
+            rasterizer.drawTileScaled(pixels.data(), kWidth, kHeight, kGroundTile, place.x, place.y, scale);
+            rasterizer.drawTileScaledAlpha(pixels.data(), kWidth, kHeight, kGroundTile, place.x, place.y, scale, 150);
+            CHECK((pixels == background));
+        }
+    }
 
     // Another palette at the same scale
     const uint32_t oldColor = rasterizer.getTile(kGroundTile).bgra[24 * 64 + 32];

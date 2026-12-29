@@ -205,7 +205,11 @@ Bitmap TileRasterizer::createThumbnail(uint8_t id) const {
 
 namespace {
 
-//! Copies the opaque pixels of an image: the transparent ones are 0
+bool isOutside(int dstW, int dstH, int width, int height, int x, int y) {
+    return x <= -width || x >= dstW || y <= -height || y >= dstH;
+}
+
+//! Copies the opaque pixels of an image: the transparent ones are 0. The image must not be completely outside.
 void blit(uint32_t *dst, int dstW, int dstH, const uint32_t *image, int width, int height, int x, int y) {
     const int xStart = std::max(0, -x);
     const int xEnd = std::min(width, dstW - x);
@@ -224,7 +228,7 @@ void blit(uint32_t *dst, int dstW, int dstH, const uint32_t *image, int width, i
 
 void TileRasterizer::drawTile(uint32_t *dst, int dstW, int dstH, uint8_t tileId, int x, int y) const {
     const WinTile &tile = tiles_[tileId];
-    if (tile.notAlpha) blit(dst, dstW, dstH, tile.bgra.data(), 64, 48, x, y);
+    if (tile.notAlpha && !isOutside(dstW, dstH, 64, 48, x, y)) blit(dst, dstW, dstH, tile.bgra.data(), 64, 48, x, y);
 }
 
 const std::vector<uint32_t> &TileRasterizer::scaledTile(uint8_t tileId, float scale) const {
@@ -253,19 +257,22 @@ void TileRasterizer::drawTileScaled(uint32_t *dst, int dstW, int dstH, uint8_t t
         drawTile(dst, dstW, dstH, tileId, x, y);
         return;
     }
-    if (!tiles_[tileId].notAlpha) return;
-    blit(dst, dstW, dstH, scaledTile(tileId, scale).data(), static_cast<int>(64 * scale), static_cast<int>(48 * scale), x, y);
+    const int width = static_cast<int>(64 * scale);
+    const int height = static_cast<int>(48 * scale);
+    if (!tiles_[tileId].notAlpha || isOutside(dstW, dstH, width, height, x, y)) return;
+    blit(dst, dstW, dstH, scaledTile(tileId, scale).data(), width, height, x, y);
 }
 
 void TileRasterizer::drawTileScaledAlpha(uint32_t *dst, int dstW, int dstH, uint8_t tileId, int x, int y, float scale, uint8_t alpha) const {
-    if (!tiles_[tileId].notAlpha) return;
-
     const int width = static_cast<int>(64 * scale);
+    const int height = static_cast<int>(48 * scale);
+    if (!tiles_[tileId].notAlpha || isOutside(dstW, dstH, width, height, x, y)) return;
+
     const uint32_t *image = scaledTile(tileId, scale).data();
     const uint32_t invAlpha = 255 - alpha;
     const int xStart = std::max(0, -x);
     const int xEnd = std::min(width, dstW - x);
-    const int yEnd = std::min(static_cast<int>(48 * scale), dstH - y);
+    const int yEnd = std::min(height, dstH - y);
     for (int row = std::max(0, -y); row < yEnd; ++row) {
         const uint32_t *srcRow = image + row * width;
         uint32_t *dstRow = dst + (y + row) * dstW + x;
