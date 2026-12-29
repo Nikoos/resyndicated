@@ -121,6 +121,11 @@ public:
         return pPed;
     }
 
+    //! Writes a palette with other colors. TileRasterizer::setPalette() reads it.
+    void changePalette() const {
+        folder_.write("hpal01.dat", std::vector<uint8_t>(256 * 3, 42));
+    }
+
     rs_knl::Mission *get() { return &mission_; }
     rs_knl::Map &map() { return map_; }
 

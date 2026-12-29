@@ -28,6 +28,7 @@
 #include <fstream>
 #include <vector>
 
+#include "smallmission.h"
 #include "tile_rasterizer.h"
 #include "rs-utils/io/file.h"
 
@@ -101,4 +102,64 @@ TEST_CASE("Tile files are read within their limits", "[editor][tiles]") {
             CHECK(isTransparent(rasterizer.getTile(0)));
         }
     }
+}
+
+namespace {
+
+//! Draws a tile one pixel at a time, without anything kept from the previous one
+std::vector<uint32_t> drawSlowly(std::vector<uint32_t> pixels, int width, uint8_t tileId, int x, int y, float scale, int alpha) {
+    const auto &image = TileRasterizer::instance().getTile(tileId).bgra;
+    const int height = static_cast<int>(pixels.size()) / width;
+    for (int row = 0; row < static_cast<int>(48 * scale); ++row) {
+        for (int col = 0; col < static_cast<int>(64 * scale); ++col) {
+            if (x + col < 0 || x + col >= width || y + row < 0 || y + row >= height) continue;
+            const uint32_t source = image[std::min(47, static_cast<int>(row * (1.0f / scale))) * 64 +
+                                          std::min(63, static_cast<int>(col * (1.0f / scale)))];
+            if ((source & 0xFF000000) == 0) continue;
+            uint32_t &pixel = pixels[(y + row) * width + x + col];
+            uint32_t result = 0xFF000000;
+            for (int shift : { 0, 8, 16 }) {
+                result |= (((source >> shift & 0xFF) * alpha + (pixel >> shift & 0xFF) * (255 - alpha)) >> 8) << shift;
+            }
+            pixel = alpha == 255 ? source : result;
+        }
+    }
+    return pixels;
+}
+
+} // namespace
+
+TEST_CASE("Tiles are drawn at any scale and place", "[editor][tiles]") {
+    SmallMission mission;
+    TileRasterizer &rasterizer = TileRasterizer::instance();
+    constexpr int kWidth = 100;
+    constexpr int kHeight = 80;
+    constexpr uint8_t kNoTile = 200;
+    const std::vector<uint32_t> background(kWidth * kHeight, 0xFF336699);
+
+    auto check = [&](float scale) {
+        // Inside, over each side, and outside of the picture
+        for (const Point2D place : { Point2D{ 10, 10 }, Point2D{ -20, -15 }, Point2D{ 70, 60 }, Point2D{ -400, 0 },
+                                     Point2D{ 0, -400 }, Point2D{ kWidth, 0 }, Point2D{ 0, kHeight } }) {
+            for (const uint8_t tileId : { kGroundTile, kRoofTile, kNoTile }) {
+                INFO("Tile " << int(tileId) << " at " << place.x << "," << place.y << ", scale " << scale);
+                std::vector<uint32_t> pixels = background;
+                rasterizer.drawTileScaled(pixels.data(), kWidth, kHeight, tileId, place.x, place.y, scale);
+                CHECK((pixels == drawSlowly(background, kWidth, tileId, place.x, place.y, scale, 255)));
+                pixels = background;
+                rasterizer.drawTileScaledAlpha(pixels.data(), kWidth, kHeight, tileId, place.x, place.y, scale, 150);
+                CHECK((pixels == drawSlowly(background, kWidth, tileId, place.x, place.y, scale, 150)));
+            }
+        }
+    };
+
+    // Back to a scale that was already used, as when the user zooms in and out
+    for (const float scale : { 0.25f, 1.0f, 1.25f, 3.0f, 1.25f, 0.75f }) check(scale);
+
+    // Another palette at the same scale
+    const uint32_t oldColor = rasterizer.getTile(kGroundTile).bgra[24 * 64 + 32];
+    mission.changePalette();
+    REQUIRE(rasterizer.setPalette(1));
+    REQUIRE(rasterizer.getTile(kGroundTile).bgra[24 * 64 + 32] != oldColor);
+    check(0.75f);
 }
