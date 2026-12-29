@@ -305,6 +305,29 @@ SavePlan MissionSession::planSave(const SaveTarget &target) const {
     return plan;
 }
 
+void MissionSession::writeOutputs(const SaveTarget &target, const std::vector<Output> &outputs) const {
+    rs_win_editor::FileTransaction files;
+    for (const Output &output : outputs) {
+        const fs::path file = files.add(output.target);
+        bool isWritten = true;
+        switch (output.content) {
+        case Output::Content::Level:
+            isWritten = rs_knl::MissionManager::exportMissionToBinary(pMission_, target.missionId, file.string());
+            break;
+        case Output::Content::Map:
+            isWritten = pMission_->map()->exportBinary(file.string());
+            break;
+        case Output::Content::Copy:
+            fs::copy_file(output.source, file);
+            break;
+        }
+        if (!isWritten) {
+            throw std::runtime_error(std::format("{} could not be written.", output.target.filename().string()));
+        }
+    }
+    files.commit();
+}
+
 bool MissionSession::save(const SaveTarget &target, std::string &error) {
     error = checkTarget(target);
     if (!error.empty()) return false;
@@ -313,27 +336,7 @@ bool MissionSession::save(const SaveTarget &target, std::string &error) {
     try {
         const std::vector<Output> outputs = listOutputs(target);
         setMapId(target.mapId);
-
-        rs_win_editor::FileTransaction files;
-        for (const Output &output : outputs) {
-            const fs::path file = files.add(output.target);
-            bool isWritten = true;
-            switch (output.content) {
-            case Output::Content::Level:
-                isWritten = rs_knl::MissionManager::exportMissionToBinary(pMission_, target.missionId, file.string());
-                break;
-            case Output::Content::Map:
-                isWritten = pMission_->map()->exportBinary(file.string());
-                break;
-            case Output::Content::Copy:
-                fs::copy_file(output.source, file);
-                break;
-            }
-            if (!isWritten) {
-                throw std::runtime_error(std::format("{} could not be written.", output.target.filename().string()));
-            }
-        }
-        files.commit();
+        writeOutputs(target, outputs);
     } catch (const std::exception &e) {
         setMapId(previousMapId);
         error = std::format("Mission {} was not saved. {}", target.missionId, e.what());
@@ -345,6 +348,14 @@ bool MissionSession::save(const SaveTarget &target, std::string &error) {
     savedTiles_ = mapTiles();
     commands_.markSaved();
     return true;
+}
+
+void MissionSession::exportCopy(const fs::path &folder) const {
+    SaveTarget target = currentTarget();
+    target.folder = folder;
+    const std::string problem = checkTarget(target);
+    if (!problem.empty()) throw std::runtime_error(problem);
+    writeOutputs(target, listOutputs(target));
 }
 
 } // namespace rs_imgui_editor

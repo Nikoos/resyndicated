@@ -107,6 +107,9 @@ public:
     //! Writes the files of the plan. The old files are only replaced once all the new ones are complete.
     //! The briefings are copied as they are when the mission is saved in another place.
     bool save(const SaveTarget &target, std::string &error);
+    //! Writes a copy of the mission with its map and briefings. The mission stays modified.
+    //! Throws an exception which describes the problem.
+    void exportCopy(const std::filesystem::path &folder) const;
 
 private:
     //! A file to write. The content comes from the mission or from another file.
@@ -120,6 +123,8 @@ private:
     //! Returns an error message, or an empty string
     std::string checkTarget(const SaveTarget &target) const;
     std::vector<Output> listOutputs(const SaveTarget &target) const;
+    //! The mission must already have the map id of the target. Throws an exception which describes the problem.
+    void writeOutputs(const SaveTarget &target, const std::vector<Output> &outputs) const;
     void setMapId(int mapId);
     std::vector<uint8_t> mapTiles() const;
 
