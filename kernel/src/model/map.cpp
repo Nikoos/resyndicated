@@ -468,8 +468,9 @@ bool Map::exportBinary(const std::string &filepath) {
     } else {
         out.write(reinterpret_cast<const char*>(buffer.data()), buffer.size());
     }
+    // The disk may be full: the error may only show up when the file is closed
     out.close();
-    return true;
+    return !out.fail();
 }
 
 /*!

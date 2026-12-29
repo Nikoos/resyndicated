@@ -961,8 +961,9 @@ bool MissionManager::save_level_data(int n, const LevelData::LevelDataAll &level
         RSERR(Log::k_FLG_IO, "MissionManager", "save_level_data", ("RNC pack failed (%d), falling back to raw save", (int)rc));
         out.write(reinterpret_cast<const char*>(&level_data), sizeof(level_data));
     }
+    // The disk may be full: the error may only show up when the file is closed
     out.close();
-    return true;
+    return !out.fail();
 }
 
 static bool objectivesMatchOriginal(

@@ -532,8 +532,9 @@ bool BriefingIO::saveBriefingLangToPath(const std::string &path, const MissionPr
         out.write(rawContent.data(), rawContent.size());
     }
 
+    // The disk may be full: the error may only show up when the file is closed
     out.close();
-    return true;
+    return !out.fail();
 }
 
 bool BriefingIO::saveBriefingDataToPath(const std::string &path, const MissionPropertiesData &data) {
