@@ -63,6 +63,8 @@ static HWND getHwndFromWindow(SDL_Window *pWindow) {
 #include "rs-engine/appcontext.h"
 #ifdef __APPLE__
 #include "../../ui/game_menu_macos.h"
+#elif defined(__linux__)
+#include "../../ui/game_menu_linux.h"
 #endif
 
 namespace rs_eng {
@@ -1481,8 +1483,10 @@ void SystemSDL::handleMenuCommand(int wmId) {
 #ifdef _WIN32
         bool changed = showSettingsDialog(hParent, curDir, newDir, L"ReSyndicated") &&
                        pathsAreDifferent(curDir, newDir);
-#else
+#elif defined(__APPLE__)
         bool changed = chooseMacDataFolder(curDir, newDir);
+#else
+        bool changed = chooseLinuxDataFolder(hParent, curDir, newDir);
 #endif
         if (changed) {
             rs_utl::File::setOriginalDataFolder(newDir);
@@ -1643,6 +1647,13 @@ bool SystemSDL::pumpEvents(RS_Event &evtOut) {
             break;
         case SDL_EVENT_KEY_DOWN:
             {
+#ifdef __linux__
+                // There is no menu bar on Linux: its commands are run from the keyboard
+                if (const int command = getLinuxShortcutCommand(evtIn.key)) {
+                    if (!evtIn.key.repeat) handleMenuCommand(command);
+                    break;
+                }
+#endif
                 switch(evtIn.key.key) {
                     case SDLK_RSHIFT:
                         keyModState_ = keyModState_ | KMD_RSHIFT;
