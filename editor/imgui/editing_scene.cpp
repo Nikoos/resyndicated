@@ -64,22 +64,6 @@ TilePoint translate(const TilePoint &position, const TilePoint &from, const Tile
     return TilePoint(x / kTileSize, y / kTileSize, position.tz, x % kTileSize, y % kTileSize, position.oz);
 }
 
-template <class Get>
-bool contains(size_t count, Get get, const rs_knl::MapObject *pObject) {
-    for (size_t i = 0; i < count; ++i) {
-        if (get(i) == pObject) return true;
-    }
-    return false;
-}
-
-//! Only compares the pointers, because the object may not exist any more
-bool isInMission(rs_knl::Mission &mission, const rs_knl::MapObject *pObject) {
-    return contains(mission.numPeds(), [&](size_t i) { return mission.ped(i); }, pObject) ||
-           contains(mission.numVehicles(), [&](size_t i) { return mission.vehicle(i); }, pObject) ||
-           contains(mission.numStatics(), [&](size_t i) { return mission.statics(i); }, pObject) ||
-           contains(mission.numWeaponsOnGround(), [&](size_t i) { return mission.weaponOnGround(i); }, pObject);
-}
-
 } // namespace
 
 EditingScene::EditingScene(EditorCommandStack &commands) : commands_(commands), brush_(kDefaultBrush) {}
@@ -209,6 +193,14 @@ void EditingScene::deleteSelection() {
     } else if (auto *pWeapon = dynamic_cast<rs_knl::WeaponInstance *>(pEntity)) {
         run(std::make_unique<DeleteWeaponCommand>(mission(), pWeapon));
     }
+}
+
+bool EditingScene::setAttributes(const EntityAttributes &attributes) {
+    cancel();
+    if (!mission() || !selectedEntity()) return false;
+    const bool isDone = applyAttributes(commands_, *mission(), *selectedEntity(), attributes, problem_);
+    viewChanged();
+    return isDone;
 }
 
 void EditingScene::moveSelection(int deltaZ) {

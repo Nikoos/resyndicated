@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "editor_commands.h"
+#include "entity_attributes.h"
 #include "entity_placement.h"
 #include "map_scene.h"
 
@@ -67,7 +68,7 @@ public:
     const rs_win_editor::EntityPlacement &placement() const { return placement_; }
     //! Sets the entity that the Place tool adds
     void setPlacement(const rs_win_editor::EntityPlacement &placement);
-    //! Returns why the last entity could not be placed, only once. Empty if there was no problem.
+    //! Returns why the last entity could not be placed or changed, only once. Empty if there was no problem.
     std::string takeProblem() { return std::exchange(problem_, {}); }
 
     uint8_t brush() const { return brush_; }
@@ -99,6 +100,8 @@ public:
     bool hasSelection() const { return hasSelectedEntity() || hasSelectedTile_; }
     void clearSelection();
     void deleteSelection();
+    //! Changes the selected entity. Returns false if it is not possible: see takeProblem().
+    bool setAttributes(const rs_win_editor::EntityAttributes &attributes);
     //! Moves the selection to another layer
     void moveSelection(int deltaZ);
 

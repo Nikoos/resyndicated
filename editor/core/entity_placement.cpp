@@ -67,10 +67,6 @@ size_t countWeapons(rs_knl::Mission &mission) {
     return count;
 }
 
-bool isRoomForPed(rs_knl::Mission &mission) {
-    return mission.numPeds() - static_cast<size_t>(mission.countPlayerAgents()) < kMaxOtherPeds;
-}
-
 bool isTrain(int vehicleType) {
     return vehicleType == Vehicle::kVehicleTypeTrainHead || vehicleType == Vehicle::kVehicleTypeTrainBody ||
            vehicleType == kFullTrainType;
@@ -126,6 +122,14 @@ std::string checkVehicle(rs_knl::Mission &mission, const EntityPlacement &placem
 }
 
 } // namespace
+
+bool isRoomForPed(rs_knl::Mission &mission) {
+    return mission.numPeds() - static_cast<size_t>(mission.countPlayerAgents()) < kMaxOtherPeds;
+}
+
+bool isRoomForWeapons(rs_knl::Mission &mission, size_t count) {
+    return countWeapons(mission) + count <= kMaxWeapons;
+}
 
 bool isEntityPosition(const rs_knl::Map &map, int tx, int ty) {
     return tx >= 0 && tx < std::min(map.maxTx(), kMaxEntityTiles) && ty >= 0 && ty < std::min(map.maxTy(), kMaxEntityTiles);
@@ -192,7 +196,7 @@ std::string checkPlacement(rs_knl::Mission &mission, const EntityPlacement &plac
         }
         return {};
     case EntityKind::Weapon:
-        if (countWeapons(mission) >= kMaxWeapons) {
+        if (!isRoomForWeapons(mission, 1)) {
             return std::format("A mission can not have more than {} weapons, with the ones of the characters.", kMaxWeapons);
         }
         if (Weapon::isAmericanRevoltOnly(static_cast<Weapon::WeaponType>(placement.pTemplate->typeId)) &&

@@ -23,6 +23,7 @@
 #ifndef EDITOR_ENTITY_PLACEMENT_H_
 #define EDITOR_ENTITY_PLACEMENT_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -60,6 +61,10 @@ uint16_t placementAnimation(const EntityPlacement &placement);
 
 //! Returns true if an entity can be there. The position is stored in 8 bits, but a map can be bigger.
 bool isEntityPosition(const rs_knl::Map &map, int tx, int ty);
+
+//! Return true if the tables of the mission file have room for one more character, or for some weapons
+bool isRoomForPed(rs_knl::Mission &mission);
+bool isRoomForWeapons(rs_knl::Mission &mission, size_t count);
 
 //! Returns the reason why the entity can not be placed there, or an empty string.
 //! A mission file only has room for a limited number of entities.
