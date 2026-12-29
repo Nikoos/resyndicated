@@ -41,7 +41,7 @@ ReSyndicated Editor runs natively on Windows (`resynd_editor.exe`) and on macOS 
 
 ### Native Editor (Linux)
 
-`resynd_editor_imgui` is the start of an editor based on SDL3 and Dear ImGui. For now it can edit the tiles of the map, place, move or delete entities, validate a mission and save it. It can not change the attributes of existing entities, their routes, the objectives or the briefings: the rest of this guide describes the Win32 editor. See [`README.md`](README.md#building-from-source-linux) to build it.
+`resynd_editor_imgui` is the start of an editor based on SDL3 and Dear ImGui. For now it can edit the tiles of the map, place, move or delete entities, validate a mission, test it in the game and save it. It can not change the attributes of existing entities, their routes, the objectives or the briefings: the rest of this guide describes the Win32 editor. See [`README.md`](README.md#building-from-source-linux) to build it.
 
 | Option            | Argument   | Description                                                                 |
 |:----------------- |:----------:|:--------------------------------------------------------------------------- |
@@ -66,10 +66,13 @@ ReSyndicated Editor runs natively on Windows (`resynd_editor.exe`) and on macOS 
 | Delete the selection          | `Del`                                                   |
 | Deselect                      | `Esc`                                                   |
 | Undo / redo                   | `Ctrl+Z` / `Ctrl+Y`                                     |
+| Test the mission in the game  | `F5`                                                    |
 | Save                          | `Ctrl+S`, or `File -> Save As...` for another number or folder |
 | Quit                          | `Ctrl+Q`                                                |
 
 **Saving replaces the files of the mission**, so work on a copy of your original `DATA` folder. The save dialog first lists the files that will be replaced, the other missions that use the same map, and the mistakes found by the validation. The map is only written if it changed. `Save As...` also copies the briefings.
+
+**Testing starts the game with a temporary copy** of the mission, even if it is not saved. A mission with errors can not be tested. The game gets a copy of your `resynd.conf`, with a default equipment for the agents if there is no `[Loadout]` section. The copy is deleted when the game ends, so the settings and saved games of a test are lost. Closing the editor also closes the game.
 
 ---
 
