@@ -37,6 +37,7 @@
 #include "backends/imgui_impl_sdlrenderer3.h"
 #include "misc/cpp/imgui_stdlib.h"
 
+#include "sprite_rasterizer.h"
 #include "tile_rasterizer.h"
 #include "rs-engine/ui/settings_dialog.h"
 #include "rs-kernel/model/ped.h"
@@ -48,7 +49,12 @@
 
 namespace rs_imgui_editor {
 
+using rs_win_editor::EntityKind;
+using rs_win_editor::EntityPlacement;
+using rs_win_editor::EntityTemplate;
 using rs_win_editor::MapScene;
+using rs_win_editor::OrientationChoice;
+using rs_win_editor::SpriteRasterizer;
 using rs_win_editor::TileCategory;
 using rs_win_editor::TileRasterizer;
 using rs_win_editor::ValidationReport;
@@ -83,6 +89,10 @@ constexpr Filter kFilters[] = {
     { "Weapon Drops", &MapScene::isFilterWeapons, &MapScene::setFilterWeapons },
 };
 
+//! Size of the pictures of the entities, in pixels
+constexpr int kThumbnailWidth = 64;
+constexpr int kThumbnailHeight = 48;
+
 struct ToolButton {
     Tool tool;
     const char *label;
@@ -94,12 +104,21 @@ constexpr ToolButton kTools[] = {
     { Tool::SelectTile, "Tile (T)", "Click to select, drag to move, hold Ctrl to copy" },
     { Tool::Pencil, "Pencil (P)", "Click or drag to paint tiles" },
     { Tool::BoxFill, "Box Fill (B)", "Drag to fill a rectangle of tiles" },
+    { Tool::Place, "Place (E)", "Click to add the entity chosen in the palette" },
 };
 
 //! In the order of TileCategory
 constexpr const char *kTileCategories[] = {
     "All Tiles", "Ground (Floors)", "Roads & Crossings", "Walls & Barriers", "Roofs", "Stairs & Slopes",
     "Specials (Rails / Empty)"
+};
+
+//! In the order of EntityKind
+constexpr const char *kEntityKinds[] = { "Characters", "Vehicles", "Static objects", "Weapons" };
+
+//! The first one is the player
+constexpr const char *kFactions[] = {
+    "Player", "1 - Blue", "2 - Orange", "3 - Yellow A", "4 - Yellow B", "5 - Purple", "6 - Grey", "7 - Cyan"
 };
 
 constexpr ImVec4 kErrorColor(1.0f, 0.4f, 0.4f, 1.0f);
@@ -155,6 +174,33 @@ const rs_win_editor::ValidationIssue *showIssues(const ValidationReport &report)
     }
     return pClicked;
 }
+
+//! Lays out the images of a palette in rows
+class PaletteGrid {
+public:
+    PaletteGrid() {
+        const ImGuiStyle &style = ImGui::GetStyle();
+        const float step = size_.x + 2.0f * style.FramePadding.x + style.ItemSpacing.x;
+        columns_ = std::max(static_cast<int>((ImGui::GetContentRegionAvail().x + style.ItemSpacing.x) / step), 1);
+    }
+
+    //! Returns true if the user clicked the image
+    bool add(SDL_Texture *pTexture, const std::string &label, bool isSelected) {
+        if (count_ % columns_ != 0) ImGui::SameLine();
+        ImGui::PushID(count_++);
+        if (isSelected) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
+        const bool isClicked = ImGui::ImageButton("image", reinterpret_cast<ImTextureID>(pTexture), size_);
+        if (isSelected) ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("%s", label.c_str());
+        ImGui::PopID();
+        return isClicked;
+    }
+
+private:
+    const ImVec2 size_{ ImGui::GetFontSize() * 3.6f, ImGui::GetFontSize() * 2.7f };
+    int columns_ = 1;
+    int count_ = 0;
+};
 
 //! Shows a dialog. While canOpen is false, it waits for another one to be closed.
 bool beginDialog(const char *name, bool &mustOpen, bool canOpen) {
@@ -229,7 +275,8 @@ void EditorWindow::updateMission(bool hasChanged) {
     // When nothing changed, keep the position and the filters of the view
     if (hasChanged || !session_.mission()) {
         pMapView_->setMission(session_.mission(), session_.missionId());
-        clearTileTextures();
+        clearPaletteTextures();
+        hasAmericanRevolt_ = rs_utl::File::hasAmericanRevoltData();
         report_ = {};
         isValidationOpen_ = false;
     }
@@ -273,18 +320,29 @@ void EditorWindow::updateTitle() {
     }
 }
 
-void EditorWindow::clearTileTextures() {
-    for (auto &pTexture : tileTextures_) pTexture.reset();
+void EditorWindow::clearPaletteTextures() {
+    for (TexturePtr &pTexture : tileTextures_) pTexture.reset();
+    entityTextures_.clear();
+}
+
+EditorWindow::TexturePtr EditorWindow::createTexture(const rs_win_editor::Bitmap &image) {
+    TexturePtr pTexture(SDL_CreateTexture(pRenderer_.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, image.width, image.height));
+    if (pTexture) {
+        SDL_UpdateTexture(pTexture.get(), nullptr, image.pixels.data(), image.width * static_cast<int>(sizeof(uint32_t)));
+    }
+    return pTexture;
 }
 
 SDL_Texture *EditorWindow::tileTexture(uint8_t tileId) {
-    auto &pTexture = tileTextures_[tileId];
+    TexturePtr &pTexture = tileTextures_[tileId];
+    if (!pTexture) pTexture = createTexture(TileRasterizer::instance().createThumbnail(tileId));
+    return pTexture.get();
+}
+
+SDL_Texture *EditorWindow::entityTexture(const EntityTemplate &entity) {
+    TexturePtr &pTexture = entityTextures_[&entity];
     if (!pTexture) {
-        const rs_win_editor::Bitmap image = TileRasterizer::instance().createThumbnail(tileId);
-        pTexture.reset(SDL_CreateTexture(pRenderer_.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, image.width, image.height));
-        if (pTexture) {
-            SDL_UpdateTexture(pTexture.get(), nullptr, image.pixels.data(), image.width * static_cast<int>(sizeof(uint32_t)));
-        }
+        pTexture = createTexture(SpriteRasterizer::instance().createThumbnail(entity.baseAnim, 0, kThumbnailWidth, kThumbnailHeight));
     }
     return pTexture.get();
 }
@@ -383,6 +441,7 @@ void EditorWindow::handleShortcuts() {
     if (isKeyPressed(ImGuiKey_T)) pMapView_->setTool(Tool::SelectTile);
     if (isKeyPressed(ImGuiKey_P)) pMapView_->setTool(Tool::Pencil);
     if (isKeyPressed(ImGuiKey_B)) pMapView_->setTool(Tool::BoxFill);
+    if (isKeyPressed(ImGuiKey_E)) pMapView_->setTool(Tool::Place);
     if (isKeyPressed(ImGuiMod_Shift | ImGuiKey_PageUp) || isKeyPressed(ImGuiMod_Shift | ImGuiKey_RightBracket)) {
         pMapView_->moveSelection(1);
     }
@@ -485,6 +544,7 @@ void EditorWindow::showLayout() {
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         if (session_.mission()) {
             pMapView_->show();
+            if (std::string problem = pMapView_->takeProblem(); !problem.empty()) error_ = std::move(problem);
         } else {
             showText(session_.isDataLoaded() ? "Use File > Open Mission (Ctrl+O) to begin."
                                              : "Use File > Data Folder (Ctrl+,) to choose the original game data.");
@@ -506,6 +566,10 @@ void EditorWindow::showInformation() {
     if (!pMission) return;
 
     showTools();
+    if (pMapView_->tool() == Tool::Place) {
+        showEntityPalette();
+        return;
+    }
     if (pMapView_->tool() != Tool::SelectEntity) {
         showTilePalette();
         return;
@@ -553,26 +617,93 @@ void EditorWindow::showTilePalette() {
     }
 
     const std::vector<uint8_t> ids = tiles.getTilesForCategory(static_cast<TileCategory>(tileCategory_));
-    const ImGuiStyle &style = ImGui::GetStyle();
-    const ImVec2 size(ImGui::GetFontSize() * 3.6f, ImGui::GetFontSize() * 2.7f);
-    const float step = size.x + 2.0f * style.FramePadding.x + style.ItemSpacing.x;
-    const int columns = std::max(static_cast<int>((ImGui::GetContentRegionAvail().x + style.ItemSpacing.x) / step), 1);
-    for (size_t i = 0; i < ids.size(); ++i) {
-        const uint8_t id = ids[i];
-        if (i % static_cast<size_t>(columns) != 0) ImGui::SameLine();
-        ImGui::PushID(id);
-        const bool isBrush = id == brush;
-        if (isBrush) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
-        if (ImGui::ImageButton("tile", reinterpret_cast<ImTextureID>(tileTexture(id)), size)) {
+    PaletteGrid grid;
+    for (const uint8_t id : ids) {
+        const std::string label = std::format("#{:03} {}", id, tiles.getTileTypeName(tiles.getTile(id).type));
+        if (grid.add(tileTexture(id), label, id == brush)) {
             // Choosing a tile means that it is about to be painted
             if (!pMapView_->isPaintingTool()) pMapView_->setTool(Tool::Pencil);
             pMapView_->setBrush(id);
         }
-        if (isBrush) ImGui::PopStyleColor();
-        ImGui::SetItemTooltip("#%03d %s", id, tiles.getTileTypeName(tiles.getTile(id).type).c_str());
-        ImGui::PopID();
     }
     ImGui::EndChild();
+}
+
+void EditorWindow::showEntityPalette() {
+    EntityPlacement placement = pMapView_->placement();
+    ImGui::SeparatorText("New entity");
+    if (placement.pTemplate) {
+        showText(placement.pTemplate->name);
+        if (showPlacementOptions(placement)) pMapView_->setPlacement(placement);
+    } else {
+        ImGui::TextDisabled("Choose what to place");
+    }
+
+    ImGui::SeparatorText("Entities");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::Combo("##kind", &entityKind_, kEntityKinds, IM_ARRAYSIZE(kEntityKinds));
+    if (ImGui::BeginChild("entities")) {
+        const auto kind = static_cast<EntityKind>(entityKind_);
+        PaletteGrid grid;
+        for (const EntityTemplate &entity : rs_win_editor::entityTemplates(kind)) {
+            if (kind == EntityKind::Weapon && !hasAmericanRevolt_ &&
+                rs_knl::Weapon::isAmericanRevoltOnly(static_cast<rs_knl::Weapon::WeaponType>(entity.typeId))) {
+                continue;
+            }
+            if (grid.add(entityTexture(entity), entity.name, &entity == placement.pTemplate)) {
+                placement.pTemplate = &entity;
+                // The directions are not the same for all entities
+                placement.orientation = 0;
+                pMapView_->setPlacement(placement);
+            }
+        }
+    }
+    ImGui::EndChild();
+}
+
+bool EditorWindow::showPlacementOptions(EntityPlacement &placement) {
+    const EntityTemplate &entity = *placement.pTemplate;
+    bool hasChanged = false;
+
+    const std::vector<OrientationChoice> orientations = rs_win_editor::placementOrientations(entity);
+    if (!orientations.empty()) {
+        const auto it = std::find_if(orientations.begin(), orientations.end(),
+                                     [&](const OrientationChoice &choice) { return choice.value == placement.orientation; });
+        if (ImGui::BeginCombo("Facing", it != orientations.end() ? it->label : "")) {
+            for (const OrientationChoice &choice : orientations) {
+                if (ImGui::Selectable(choice.label, choice.value == placement.orientation)) {
+                    placement.orientation = choice.value;
+                    hasChanged = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+    if (rs_win_editor::isAgent(entity)) {
+        int owner = placement.isPlayerAgent ? 0 : placement.factionId;
+        if (ImGui::Combo("Faction", &owner, kFactions, IM_ARRAYSIZE(kFactions))) {
+            placement.isPlayerAgent = owner == 0;
+            if (owner != 0) placement.factionId = owner;
+            hasChanged = true;
+        }
+    }
+    if (rs_win_editor::canHaveDriver(entity) &&
+        ImGui::BeginCombo("Driver", placement.pDriver ? placement.pDriver->name : "None")) {
+        if (ImGui::Selectable("None", !placement.pDriver)) {
+            placement.pDriver = nullptr;
+            hasChanged = true;
+        }
+        for (const EntityTemplate &driver : rs_win_editor::entityTemplates(EntityKind::Actor)) {
+            // The agents belong to a squad
+            if (rs_win_editor::isAgent(driver)) continue;
+            if (ImGui::Selectable(driver.name, placement.pDriver == &driver)) {
+                placement.pDriver = &driver;
+                hasChanged = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return hasChanged;
 }
 
 void EditorWindow::showValidation() {
@@ -619,7 +750,7 @@ void EditorWindow::showSelectedEntity() {
 void EditorWindow::showStatusBar() {
     if (!session_.mission()) return;
 
-    const bool isAutomatic = pMapView_->isPaintingTool() && pMapView_->isLayerAutomatic();
+    const bool isAutomatic = pMapView_->isLayerTool() && pMapView_->isLayerAutomatic();
     std::string text = std::format("Layer {}{}   Zoom {:.0f}%", pMapView_->activeZ(),
                                    pMapView_->isSliceView() ? " (slice)" : isAutomatic ? " (automatic)" : "",
                                    pMapView_->zoom() * 100.0f);

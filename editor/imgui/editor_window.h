@@ -26,6 +26,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,6 +34,7 @@
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_video.h>
 
+#include "bitmap.h"
 #include "map_view.h"
 #include "mission_session.h"
 
@@ -64,6 +66,7 @@ private:
     struct TextureDeleter {
         void operator()(SDL_Texture *pTexture) const { SDL_DestroyTexture(pTexture); }
     };
+    using TexturePtr = std::unique_ptr<SDL_Texture, TextureDeleter>;
 
     //! State of the save dialog
     struct SaveForm {
@@ -86,6 +89,9 @@ private:
     void showLayout();
     void showTools();
     void showTilePalette();
+    void showEntityPalette();
+    //! Returns true if the user changed an option
+    bool showPlacementOptions(rs_win_editor::EntityPlacement &placement);
     void showInformation();
     void showSelectedEntity();
     void showValidation();
@@ -101,9 +107,11 @@ private:
     void startSaving(bool isSaveAs);
     void save();
     void updateTitle();
+    TexturePtr createTexture(const rs_win_editor::Bitmap &image);
     SDL_Texture *tileTexture(uint8_t tileId);
-    //! The colors of the tiles depend on the mission
-    void clearTileTextures();
+    SDL_Texture *entityTexture(const rs_win_editor::EntityTemplate &entity);
+    //! The colors depend on the mission
+    void clearPaletteTextures();
     void closeMission();
     //! Shows the mission of the session, after an attempt to change it
     void updateMission(bool hasChanged);
@@ -119,8 +127,13 @@ private:
     std::vector<int> missionIds_;
     std::string error_;
     std::string title_;
-    std::array<std::unique_ptr<SDL_Texture, TextureDeleter>, 256> tileTextures_;
+    std::array<TexturePtr, 256> tileTextures_;
+    std::map<const rs_win_editor::EntityTemplate *, TexturePtr> entityTextures_;
     int tileCategory_ = 0;
+    //! An EntityKind
+    int entityKind_ = 0;
+    //! Some weapons only exist in this expansion
+    bool hasAmericanRevolt_ = false;
 
     SaveForm saveForm_;
     //! What to do once the changes are saved or given up
