@@ -52,7 +52,8 @@ TEST_CASE("Windows file patterns are converted for SDL", "[engine][linux]") {
     REQUIRE(toSdlFilterPattern("game*.dat;map*.dat;miss*.dat;*.dat") == "dat;DAT");
 
     REQUIRE(toSdlFilterPattern("*.dat;*.tab") == "dat;DAT;tab;TAB");
-    REQUIRE(toSdlFilterPattern("*.DAT") == "DAT");
+    REQUIRE(toSdlFilterPattern("*.DAT") == "dat;DAT");
+    REQUIRE(toSdlFilterPattern("*.Dat") == "dat;DAT");
     REQUIRE(toSdlFilterPattern("*.dat;;*.dat;") == "dat;DAT");
 
     // No restriction on the extension

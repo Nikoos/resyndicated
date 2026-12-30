@@ -21,6 +21,7 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -38,8 +39,10 @@ namespace {
 struct TempDir {
     fs::path path;
     TempDir() {
+        static std::atomic<uint64_t> counter{0};
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = fs::temp_directory_path() / ("resynd_file_test_" + std::to_string(stamp));
+        const auto id = counter.fetch_add(1, std::memory_order_relaxed);
+        path = fs::temp_directory_path() / ("resynd_file_test_" + std::to_string(stamp) + "_" + std::to_string(id));
         fs::create_directories(path);
     }
     ~TempDir() {
@@ -131,6 +134,20 @@ TEST_CASE("File lookup ignores letter case", "[utils][file]") {
         REQUIRE_FALSE(found.has_parent_path());
         REQUIRE(fs::exists(found));
         REQUIRE(File::resolveIgnoreCase("", "missing.dat") == fs::path("missing.dat"));
+    }
+
+    SECTION("Broken symlink does not stop directory lookup") {
+        std::error_code ec;
+        fs::create_symlink(temp.path / "nonexistent", temp.path / "GAME01.DAT", ec);
+        if (ec) {
+            SKIP("Creating symlinks is not permitted in this environment");
+        }
+        temp.addFile("Map01.Dat");
+
+        REQUIRE(File::resolveIgnoreCase(temp.path, "game01.dat") == temp.path / "game01.dat");
+        const fs::path map = File::resolveIgnoreCase(temp.path, "map01.dat");
+        REQUIRE(fs::exists(map));
+        REQUIRE(fs::equivalent(map, temp.path / "Map01.Dat"));
     }
 }
 

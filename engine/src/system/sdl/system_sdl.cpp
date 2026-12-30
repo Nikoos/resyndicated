@@ -1443,6 +1443,18 @@ void SystemSDL::fillKeyEvent(const SDL_KeyboardEvent &keyEvt, RS_Event &evtOut) 
     evtOut.key.keyMods = keyModState_;
 }
 
+void SystemSDL::syncKeyModState() {
+    const SDL_Keymod sdlMods = SDL_GetModState();
+    int mods = KMD_NONE;
+    if (sdlMods & SDL_KMOD_LSHIFT) mods |= KMD_LSHIFT;
+    if (sdlMods & SDL_KMOD_RSHIFT) mods |= KMD_RSHIFT;
+    if (sdlMods & SDL_KMOD_LCTRL) mods |= KMD_LCTRL;
+    if (sdlMods & SDL_KMOD_RCTRL) mods |= KMD_RCTRL;
+    if (sdlMods & SDL_KMOD_LALT) mods |= KMD_LALT;
+    if (sdlMods & SDL_KMOD_RALT) mods |= KMD_RALT;
+    keyModState_ = mods;
+}
+
 //! Pumps an event from the event queue
 /*!
  * Watch the event queue and dispatch events.
@@ -1650,7 +1662,10 @@ bool SystemSDL::pumpEvents(RS_Event &evtOut) {
 #ifdef __linux__
                 // There is no menu bar on Linux: its commands are run from the keyboard
                 if (const int command = getLinuxShortcutCommand(evtIn.key)) {
-                    if (!evtIn.key.repeat) handleMenuCommand(command);
+                    if (!evtIn.key.repeat) {
+                        handleMenuCommand(command);
+                        syncKeyModState();
+                    }
                     break;
                 }
 #endif
@@ -1746,6 +1761,12 @@ bool SystemSDL::pumpEvents(RS_Event &evtOut) {
             break;
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
             mouse_in_window_ = false;
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            keyModState_ = KMD_NONE;
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            syncKeyModState();
             break;
 #ifdef _WIN32
         case SDL_EVENT_WINDOW_MOVED:

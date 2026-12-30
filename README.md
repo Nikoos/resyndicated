@@ -375,7 +375,7 @@ There is no menu bar on Linux. Its commands are available from the keyboard, wit
 | `Alt + C` / `P` / `S`         | Show tile coordinates / agent paths / stats                     |
 | `Alt + O`                     | Allow panning while paused                                      |
 | `Alt + H`                     | About and list of shortcuts                                     |
-| `Alt + Shift + 1` – `6`       | Campaign cheats, in the order of the **Cheats** menu            |
+| `Alt + Shift + 1` – `6`       | Campaign cheats, in the order of the **Cheats** menu (excluding Invulnerability) |
 | `Alt + Shift + I`             | Invulnerability                                                 |
 
 ### Global Audio Controls

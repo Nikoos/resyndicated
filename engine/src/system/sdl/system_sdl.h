@@ -237,6 +237,7 @@ protected:
      * See KeyMod enumeration to know all modifier buttons.
      */
     int keyModState_;
+    void syncKeyModState();
     void toggleFullscreen();
     bool showCoordinates_;
     bool showAgentPaths_;

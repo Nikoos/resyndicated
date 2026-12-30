@@ -143,8 +143,9 @@ namespace rs_utl {
         fs::directory_iterator it(dir.empty() ? fs::path(".") : dir, ec);
         for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
             const std::string name = it->path().filename().string();
+            std::error_code fileEc;
             if (std::equal(name.begin(), name.end(), filename.begin(), filename.end(), sameLetter) &&
-                fs::is_regular_file(it->path(), ec)) {
+                fs::is_regular_file(it->path(), fileEc)) {
                 return dir / name;
             }
         }
@@ -299,11 +300,7 @@ namespace rs_utl {
     }
 
     FILE *File::openOriginalFile(const std::string& filename) {
-        // try lowercase, then uppercase, then exact.
-        FILE *fp = fopen(getOriginalDataFullPath(filename, false).c_str(), "r");
-        if (!fp) fp = fopen(getOriginalDataFullPath(filename, true).c_str(), "r");
-        if (!fp) fp = fopen((dataPath_ / filename).string().c_str(), "r");
-        return fp;
+        return fopen(getOriginalDataFullPath(filename, false).c_str(), "r");
     }
 
     /*!

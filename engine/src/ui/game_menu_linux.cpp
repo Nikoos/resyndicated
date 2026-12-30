@@ -187,10 +187,13 @@ std::string toSdlFilterPattern(const char *filterPattern) {
         if (ext.size() < 2 || ext.find('*') != std::string::npos) continue;
         ext.erase(0, 1);
         // Both cases: the filter is case-sensitive and original files are uppercase
+        std::string lower = ext;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         std::string upper = ext;
         std::transform(upper.begin(), upper.end(), upper.begin(),
                        [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-        for (const auto &e : {ext, upper}) {
+        for (const auto &e : {lower, upper}) {
             if (std::find(extensions.begin(), extensions.end(), e) == extensions.end()) extensions.push_back(e);
         }
     }

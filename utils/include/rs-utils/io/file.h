@@ -95,6 +95,8 @@ namespace rs_utl {
         /*!
          * The original DOS files are usually uppercase while the code asks for lowercase names,
          * which only works by itself on case-insensitive filesystems (Windows, macOS).
+         * \param dir Directory to search.
+         * \param filename Bare filename with no directory separators.
          * \return dir / filename, unchanged, if there is no such file.
          */
         static fs::path resolveIgnoreCase(const fs::path &dir, const std::string &filename);
