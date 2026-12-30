@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -81,18 +82,50 @@ DialogResult waitForDialog(const std::shared_ptr<DialogState> &state) {
     return state->result;
 }
 
+//! Restores default SIGINT/SIGTERM delivery while blocked in a synchronous SDL
+//! message box, whose modal loop never pumps SDL_EVENT_QUIT.
+class ScopedDefaultSignals {
+public:
+    ScopedDefaultSignals() {
+        restoreDefault(SIGINT, oldInt_, restoredInt_);
+        restoreDefault(SIGTERM, oldTerm_, restoredTerm_);
+    }
+    ~ScopedDefaultSignals() {
+        if (restoredInt_) sigaction(SIGINT, &oldInt_, nullptr);
+        if (restoredTerm_) sigaction(SIGTERM, &oldTerm_, nullptr);
+    }
+    ScopedDefaultSignals(const ScopedDefaultSignals &) = delete;
+    ScopedDefaultSignals &operator=(const ScopedDefaultSignals &) = delete;
+private:
+    static void restoreDefault(int sig, struct sigaction &oldAction, bool &restored) {
+        if (sigaction(sig, nullptr, &oldAction) == 0 && oldAction.sa_handler != SIG_IGN) {
+            struct sigaction dfl{};
+            dfl.sa_handler = SIG_DFL;
+            sigemptyset(&dfl.sa_mask);
+            restored = (sigaction(sig, &dfl, nullptr) == 0);
+        }
+    }
+    struct sigaction oldInt_{};
+    struct sigaction oldTerm_{};
+    bool restoredInt_ = false;
+    bool restoredTerm_ = false;
+};
+
 //! Shows a message box, or prints the message if there is no way to display one.
 void showMessage(SDL_MessageBoxFlags flags, const std::string &title, const std::string &text, SDL_Window *window) {
+    ScopedDefaultSignals defaultSignals;
     if (!SDL_ShowSimpleMessageBox(flags, title.c_str(), text.c_str(), window)) {
         std::fprintf(stderr, "%s\n%s\n", title.c_str(), text.c_str());
     }
 }
 
 void showNoDialogError(const std::string &error, const std::string &hint, SDL_Window *window) {
-    RSERR(Log::k_FLG_IO, "SystemSDL", "showNoDialogError", ("File dialog unavailable: %s", error.c_str()));
-    showMessage(SDL_MESSAGEBOX_ERROR, "ReSyndicated",
-                "The file dialog could not be opened (" + error + ").\n"
-                "Install an XDG desktop portal or zenity" + hint, window);
+    const std::string message =
+        "The file dialog could not be opened (" + error + ").\n"
+        "Install an XDG desktop portal or zenity" + hint;
+    RSERR(Log::k_FLG_IO, "SystemSDL", "showNoDialogError", ("%s", message.c_str()));
+    ScopedDefaultSignals defaultSignals;
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ReSyndicated", message.c_str(), window);
 }
 
 std::string describeProblems(const DataValidationResult &result) {
@@ -141,6 +174,10 @@ bool pickDataFolder(SDL_Window *window, const std::string &initialPath, std::str
 
 } // namespace
 
+void showLinuxMessageBox(SDL_MessageBoxFlags flags, const std::string &title, const std::string &text, SDL_Window *window) {
+    showMessage(flags, title, text, window);
+}
+
 bool showGameDataSetup(const std::string &initialPath, std::string &selectedPath) {
     // First-run setup runs before SystemSDL::initialize(). SDL counts
     // initializations, and SystemSDL's destructor calls SDL_Quit().
@@ -174,6 +211,7 @@ bool chooseLinuxDataFolder(SDL_Window *window, const std::string &current, std::
         SDL_MESSAGEBOX_INFORMATION, window, "ReSyndicated", text.c_str(), 2, buttons, nullptr
     };
     int button = 0;
+    ScopedDefaultSignals defaultSignals;
     return SDL_ShowMessageBox(&box, &button) && button == 1;
 }
 

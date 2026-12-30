@@ -1140,11 +1140,15 @@ SDL_Window * SystemSDL::createWindow(bool fullscreen) {
 }
 
 void SystemSDL::showError(const char *errorMsg) {
+    RSERR(Log::k_FLG_IO, "SystemSDL", "showError", ("%s", errorMsg));
+#ifdef __linux__
+    showLinuxMessageBox(SDL_MESSAGEBOX_ERROR, "Error in ReSyndicated", errorMsg, pWindow_);
+#else
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
                                 "Error in ReSyndicated",
                                 errorMsg,
                                 pWindow_);
-    RSERR(Log::k_FLG_IO, "SystemSDL", "showError", (errorMsg));
+#endif
 }
 
 #ifdef _WIN32
