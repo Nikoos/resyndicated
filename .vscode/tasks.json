@@ -6,27 +6,21 @@
             "type": "shell",
             "command": "./build.sh debug",
             "windows": {
-                "command": "cmd /c build.bat debug",
-                "problemMatcher": [
-                    "$msCompile"
-                ]
+                "command": "cmd /c build.bat debug"
             },
             "linux": {
-                "command": "./build.sh debug",
-                "problemMatcher": [
-                    "$gcc"
-                ]
+                "command": "./build.sh debug"
             },
             "osx": {
-                "command": "./build.sh debug",
-                "problemMatcher": [
-                    "$gcc"
-                ]
+                "command": "./build.sh debug"
             },
             "options": {
                 "cwd": "${workspaceFolder}"
             },
-            "problemMatcher": [],
+            "problemMatcher": [
+                "$msCompile",
+                "$gcc"
+            ],
             "group": {
                 "kind": "build",
                 "isDefault": true
@@ -37,27 +31,21 @@
             "type": "shell",
             "command": "./build.sh release",
             "windows": {
-                "command": "cmd /c build.bat release",
-                "problemMatcher": [
-                    "$msCompile"
-                ]
+                "command": "cmd /c build.bat release"
             },
             "linux": {
-                "command": "./build.sh release",
-                "problemMatcher": [
-                    "$gcc"
-                ]
+                "command": "./build.sh release"
             },
             "osx": {
-                "command": "./build.sh release",
-                "problemMatcher": [
-                    "$gcc"
-                ]
+                "command": "./build.sh release"
             },
             "options": {
                 "cwd": "${workspaceFolder}"
             },
-            "problemMatcher": [],
+            "problemMatcher": [
+                "$msCompile",
+                "$gcc"
+            ],
             "group": "build"
         },
         {
@@ -65,27 +53,21 @@
             "type": "shell",
             "command": "./build.sh package",
             "windows": {
-                "command": "cmd /c build.bat package",
-                "problemMatcher": [
-                    "$msCompile"
-                ]
+                "command": "cmd /c build.bat package"
             },
             "linux": {
-                "command": "./build.sh package",
-                "problemMatcher": [
-                    "$gcc"
-                ]
+                "command": "./build.sh package"
             },
             "osx": {
-                "command": "./build.sh package",
-                "problemMatcher": [
-                    "$gcc"
-                ]
+                "command": "./build.sh package"
             },
             "options": {
                 "cwd": "${workspaceFolder}"
             },
-            "problemMatcher": [],
+            "problemMatcher": [
+                "$msCompile",
+                "$gcc"
+            ],
             "group": "build"
         },
         {
