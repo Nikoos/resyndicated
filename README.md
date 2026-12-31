@@ -363,7 +363,7 @@ Saved games are stored in `%USERPROFILE%\.resynd\save\` on Windows or `~/.resynd
 
 ### Keyboard Shortcuts (Linux)
 
-There is no menu bar on Linux. Its commands are available from the keyboard, with the left `Alt` key:
+In addition to the in-window menu bar, menu commands are also available from the keyboard with the left `Alt` key:
 
 | Shortcut                      | Command                                                         |
 |:----------------------------- |:--------------------------------------------------------------- |

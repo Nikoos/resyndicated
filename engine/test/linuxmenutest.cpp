@@ -24,9 +24,14 @@
 
 #include "rs-engine/enginecommon.h"
 #include "ui/game_menu_linux.h"
+#include "ui/linux_menu_bar.h"
 
+using rs_eng::computeLinuxGameRect;
 using rs_eng::getLinuxShortcutCommand;
+using rs_eng::LinuxMenuBar;
+using rs_eng::LinuxMenuState;
 using rs_eng::toSdlFilterPattern;
+using rs_eng::windowToLinuxGameCoords;
 
 namespace {
 
@@ -145,5 +150,193 @@ TEST_CASE("Alt+Z cycles through the zoom levels", "[engine][linux]") {
         CAPTURE(step.current);
         rs_eng::g_mapZoom = step.current;
         REQUIRE(commandFor(SDLK_Z, SDL_KMOD_LALT) == step.command);
+    }
+}
+
+namespace {
+
+SDL_Event makeMotion(float x, float y) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = x;
+    e.motion.y = y;
+    return e;
+}
+
+SDL_Event makeButton(Uint32 type, float x, float y, Uint8 button = SDL_BUTTON_LEFT) {
+    SDL_Event e{};
+    e.type = type;
+    e.button.x = x;
+    e.button.y = y;
+    e.button.button = button;
+    return e;
+}
+
+SDL_Event makeKey(SDL_Keycode key) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.key = key;
+    return e;
+}
+
+void rectCenter(const SDL_FRect &r, float &cx, float &cy) {
+    cx = r.x + r.w * 0.5f;
+    cy = r.y + r.h * 0.5f;
+}
+
+} // namespace
+
+TEST_CASE("Linux game viewport geometry and coordinate mapping", "[engine][linux]") {
+    constexpr int kW = rs_eng::kScreenWidth;
+    constexpr int kH = rs_eng::kScreenHeight;
+    constexpr int kBar = LinuxMenuBar::kBarHeight;
+
+    SECTION("1x windowed (640x424)") {
+        const SDL_FRect r = computeLinuxGameRect(kW, kH + kBar, kBar);
+        REQUIRE(r.x == 0.0f);
+        REQUIRE(r.y == static_cast<float>(kBar));
+        REQUIRE(r.w == static_cast<float>(kW));
+        REQUIRE(r.h == static_cast<float>(kH));
+
+        float gx = -1.0f, gy = -1.0f;
+        REQUIRE_FALSE(windowToLinuxGameCoords(10.0f, static_cast<float>(kBar - 1), kW, kH + kBar, kBar, gx, gy));
+        REQUIRE(windowToLinuxGameCoords(0.0f, static_cast<float>(kBar), kW, kH + kBar, kBar, gx, gy));
+        REQUIRE(gx == 0.0f);
+        REQUIRE(gy == 0.0f);
+        REQUIRE(windowToLinuxGameCoords(static_cast<float>(kW / 2), static_cast<float>(kBar + kH / 2), kW, kH + kBar, kBar, gx, gy));
+        REQUIRE(gx == static_cast<float>(kW / 2));
+        REQUIRE(gy == static_cast<float>(kH / 2));
+    }
+
+    SECTION("2x windowed (1280x824)") {
+        const SDL_FRect r = computeLinuxGameRect(kW * 2, kH * 2 + kBar, kBar);
+        REQUIRE(r.x == 0.0f);
+        REQUIRE(r.y == static_cast<float>(kBar));
+        REQUIRE(r.w == static_cast<float>(kW * 2));
+        REQUIRE(r.h == static_cast<float>(kH * 2));
+
+        float gx = 0.0f, gy = 0.0f;
+        REQUIRE(windowToLinuxGameCoords(static_cast<float>(kW * 2), static_cast<float>(kH * 2 + kBar), kW * 2, kH * 2 + kBar, kBar, gx, gy));
+        REQUIRE(gx == static_cast<float>(kW));
+        REQUIRE(gy == static_cast<float>(kH));
+    }
+
+    SECTION("16:9 fullscreen (1920x1080) preserves 16:10 pillarbox below menu bar") {
+        const SDL_FRect r = computeLinuxGameRect(1920, 1080, kBar);
+        REQUIRE(r.y == static_cast<float>(kBar));
+        REQUIRE(r.h == static_cast<float>(1080 - kBar));
+        REQUIRE(r.w == static_cast<float>(1080 - kBar) * (static_cast<float>(kW) / static_cast<float>(kH)));
+        REQUIRE(r.x > 0.0f);
+
+        float gx = 0.0f, gy = 0.0f;
+        REQUIRE(windowToLinuxGameCoords(r.x + r.w * 0.5f, r.y + r.h * 0.5f, 1920, 1080, kBar, gx, gy));
+        REQUIRE(gx == static_cast<float>(kW / 2));
+        REQUIRE(gy == static_cast<float>(kH / 2));
+    }
+}
+
+TEST_CASE("LinuxMenuBar navigation, commands, and event swallowing", "[engine][linux]") {
+    constexpr int kWinW = rs_eng::kScreenWidth;
+    constexpr int kWinH = rs_eng::kScreenHeight + LinuxMenuBar::kBarHeight;
+    LinuxMenuBar bar;
+    LinuxMenuState state;
+    state.scaleAllowed[1] = true;
+    state.scaleAllowed[2] = true;
+    state.scaleAllowed[3] = false;
+    state.scaleAllowed[4] = false;
+    int cmd = 0;
+
+    SECTION("Open File menu, hover to View, switch headers, dismiss with Escape") {
+        float hx = 0.0f, hy = 0.0f;
+        rectCenter(bar.headerRect(0), hx, hy);
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, hx, hy), kWinW, kWinH, state, cmd));
+        REQUIRE(bar.isOpen());
+        REQUIRE(cmd == 0);
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_UP, hx, hy), kWinW, kWinH, state, cmd));
+
+        // Hover over View header switches dropdown
+        rectCenter(bar.headerRect(1), hx, hy);
+        REQUIRE(bar.handleEvent(makeMotion(hx, hy), kWinW, kWinH, state, cmd));
+        REQUIRE(bar.isOpen());
+
+        // Escape closes and consumes event
+        REQUIRE(bar.handleEvent(makeKey(SDLK_ESCAPE), kWinW, kWinH, state, cmd));
+        REQUIRE_FALSE(bar.isOpen());
+    }
+
+    SECTION("File -> Quit emits 1001, closes menu, and swallows matching mouse-up") {
+        float x = 0.0f, y = 0.0f;
+        rectCenter(bar.headerRect(0), x, y);
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), kWinW, kWinH, state, cmd));
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_UP, x, y), kWinW, kWinH, state, cmd));
+
+        // File items: 0=Settings, 1=sep, 2=Quit
+        rectCenter(bar.dropdownItemRect(0, 2, kWinW, kWinH), x, y);
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), kWinW, kWinH, state, cmd));
+        REQUIRE(cmd == 1001);
+        REQUIRE_FALSE(bar.isOpen());
+        // Matching mouse-up must be swallowed so it never clicks the game beneath
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_UP, x, y), kWinW, kWinH, state, cmd));
+        // Subsequent game clicks pass through normally
+        REQUIRE_FALSE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 320.0f, 300.0f), kWinW, kWinH, state, cmd));
+    }
+
+    SECTION("View -> Size ignores disabled 4x and emits 2002 for enabled 2x") {
+        float x = 0.0f, y = 0.0f;
+        rectCenter(bar.headerRect(1), x, y);
+        bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), kWinW, kWinH, state, cmd);
+        bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_UP, x, y), kWinW, kWinH, state, cmd);
+
+        // Hover View item 0 ("Size") to open submenu
+        rectCenter(bar.dropdownItemRect(1, 0, kWinW, kWinH), x, y);
+        bar.handleEvent(makeMotion(x, y), kWinW, kWinH, state, cmd);
+
+        // Size submenu item 3 is 4x (disabled)
+        rectCenter(bar.submenuItemRect(1, 0, 3, kWinW, kWinH), x, y);
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), kWinW, kWinH, state, cmd));
+        REQUIRE(cmd == 0);
+        REQUIRE(bar.isOpen());
+        bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_UP, x, y), kWinW, kWinH, state, cmd);
+
+        // Size submenu item 1 is 2x (enabled)
+        rectCenter(bar.submenuItemRect(1, 0, 1, kWinW, kWinH), x, y);
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), kWinW, kWinH, state, cmd));
+        REQUIRE(cmd == 2002);
+        REQUIRE_FALSE(bar.isOpen());
+    }
+
+    SECTION("Debug -> Cheats -> Invulnerability stays inside 640x424 via left-flip") {
+        float x = 0.0f, y = 0.0f;
+        rectCenter(bar.headerRect(3), x, y);
+        bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), kWinW, kWinH, state, cmd);
+        bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_UP, x, y), kWinW, kWinH, state, cmd);
+
+        // Debug item 5 is "Cheats"
+        rectCenter(bar.dropdownItemRect(3, 5, kWinW, kWinH), x, y);
+        bar.handleEvent(makeMotion(x, y), kWinW, kWinH, state, cmd);
+
+        const SDL_FRect subRect = bar.submenuRect(3, 5, kWinW, kWinH);
+        REQUIRE(subRect.x >= 0.0f);
+        REQUIRE(subRect.x + subRect.w <= static_cast<float>(kWinW));
+        REQUIRE(subRect.y + subRect.h <= static_cast<float>(kWinH));
+
+        // Cheats item 0 is Invulnerability (3007)
+        rectCenter(bar.submenuItemRect(3, 5, 0, kWinW, kWinH), x, y);
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), kWinW, kWinH, state, cmd));
+        REQUIRE(cmd == 3007);
+        REQUIRE_FALSE(bar.isOpen());
+    }
+
+    SECTION("Clicking outside open menu dismisses and swallows click") {
+        float x = 0.0f, y = 0.0f;
+        rectCenter(bar.headerRect(0), x, y);
+        bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), kWinW, kWinH, state, cmd);
+        bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_UP, x, y), kWinW, kWinH, state, cmd);
+        REQUIRE(bar.isOpen());
+
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_DOWN, 500.0f, 350.0f), kWinW, kWinH, state, cmd));
+        REQUIRE_FALSE(bar.isOpen());
+        REQUIRE(cmd == 0);
+        REQUIRE(bar.handleEvent(makeButton(SDL_EVENT_MOUSE_BUTTON_UP, 500.0f, 350.0f), kWinW, kWinH, state, cmd));
     }
 }

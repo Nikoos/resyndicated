@@ -144,7 +144,7 @@ if (USE_SYSTEM_SDL)
         set_target_properties(rs_engine_sdl PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
         target_link_libraries(rs_engine_sdl PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers")
     elseif(LINUX)
-        target_sources(rs_engine_sdl PRIVATE src/ui/game_menu_linux.cpp)
+        target_sources(rs_engine_sdl PRIVATE src/ui/game_menu_linux.cpp src/ui/linux_menu_bar.cpp)
         # rs_engine and rs_engine_sdl call each other. GNU ld reads static libraries only
         # once, in order, so CMake must know about the cycle to repeat them on the link line.
         target_link_libraries(rs_engine_sdl PRIVATE rs_engine)
