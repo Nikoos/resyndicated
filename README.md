@@ -198,14 +198,34 @@ With Xcode Command Line Tools and Homebrew installed, run these commands from th
 
 ```sh
 brew install cmake ninja sdl3 sdl3_image libpng cli11 utf8cpp tracy catch2
-cmake -S . -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/macos
-open build/macos/game/ReSyndicated.app
+
+# Build Release (or use `debug` for a Debug build)
+./build.sh release
+open build/macos-release/game/ReSyndicated.app
+
+# Force CMake reconfigure
+./build.sh release --configure
 ```
 
 On first launch, select the `DATA` folder from your copy of *Syndicate* or *American Revolt*. The game saves this choice in `~/.resynd/resynd.conf`. To change folders later, choose **File → Settings** (⌘,). The **View** menu controls window size, map zoom and fullscreen. **Debug** contains the overlays and cheats.
 
-The app uses the Homebrew runtime libraries installed on the build machine. For command-line options, run `build/macos/game/ReSyndicated.app/Contents/MacOS/ReSyndicated --help`. To run the full test suite with your game data, use `RESYND_DATA_DIR="/path/to/DATA" ctest --test-dir build/macos --output-on-failure` (or run `./build/macos/utils/test/test-utils`, `./build/macos/engine/test/test-engine`, `./build/macos/kernel/test/test-kernel "~[requires-data]"`, and `./build/macos/game/test/test-game "~[requires-data]"` without original game data).
+The app uses the Homebrew runtime libraries installed on the build machine. For command-line options, run `build/macos-release/game/ReSyndicated.app/Contents/MacOS/ReSyndicated --help`. You can also configure directly with `cmake -S . -B build/macos-release -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build/macos-release`.
+
+To run unit tests:
+
+```sh
+# Full suite with original game data
+RESYND_DATA_DIR="/path/to/DATA" ./test.sh release
+
+# Specific kernel test filter
+./test.sh debug "PedAction"
+
+# Without the original game data
+./build/macos-release/utils/test/test-utils
+./build/macos-release/engine/test/test-engine
+./build/macos-release/kernel/test/test-kernel "~[requires-data]"
+./build/macos-release/game/test/test-game "~[requires-data]"
+```
 
 ### Running the editor on macOS
 
@@ -215,8 +235,8 @@ Because the editor is a Win32 application, you can run it on macOS in either of 
 2. **Self-contained `ReSyndicated Editor.app` bundle (from source)**: After configuring the macOS build above, build and open the editor target separately:
 
 ```sh
-cmake --build build/macos --target resynd_editor
-open "build/macos/editor/ReSyndicated Editor.app"
+cmake --build build/macos-release --target resynd_editor
+open "build/macos-release/editor/ReSyndicated Editor.app"
 ```
 
 This target packages the Windows editor (from the latest release), its matching game for playtesting, and Wine 11.21 in one app. The first build downloads about 233 MB and checks both archives against pinned SHA-256 hashes. [Editor release](https://github.com/mork009/resyndicated/releases/tag/v1.0.0) · [Wine runtime](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.21)
@@ -245,28 +265,39 @@ The first configuration downloads [libADLMIDI](https://github.com/Wohlstand/libA
 
 #### Build Instructions
 
-Run these commands from the repository root (use `linux-debug` for a Debug build):
+Run these commands from the repository root (`build.sh` wraps the `linux-debug` / `linux-release` CMake presets):
 
 ```sh
-cmake --preset linux-release
-cmake --build --preset linux-release
+# Build Debug
+./build.sh debug
+
+# Build Release
+./build.sh release
 ./build/linux-release/game/resynd_game
 
-# Optional: create a tar.gz archive in build/linux-release/PackageOutput
-cmake --build --preset linux-release --target package
+# Force CMake reconfigure
+./build.sh debug --configure
+
+# Build Release and create a tar.gz archive in build/linux-release/PackageOutput
+./build.sh package
 ```
+
+You can also invoke CMake directly with `cmake --preset linux-release && cmake --build --preset linux-release`.
 
 #### Running Unit Tests
 
 ```sh
+# Full suite with original game data
+RESYND_DATA_DIR="/path/to/DATA" ./test.sh release
+
+# Specific kernel test filter
+./test.sh debug "PedAction"
+
 # Without the original game data
 ./build/linux-release/utils/test/test-utils
 ./build/linux-release/engine/test/test-engine
 ./build/linux-release/kernel/test/test-kernel "~[requires-data]"
 ./build/linux-release/game/test/test-game "~[requires-data]"
-
-# Full suite
-RESYND_DATA_DIR="/path/to/DATA" ctest --test-dir build/linux-release --output-on-failure
 ```
 
 #### Running the editor on Linux
