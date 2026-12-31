@@ -303,27 +303,31 @@ void strokeRect(SDL_Renderer *renderer, const SDL_FRect &r, SDL_Color c) {
 void drawText(SDL_Renderer *renderer, float x, float y, const char *text, SDL_Color c) {
     if (!text || !*text) return;
     setColor(renderer, c);
-    SDL_RenderDebugText(renderer, x, y, text);
+    SDL_RenderDebugText(renderer, std::floor(x), std::floor(y), text);
 }
 
 void drawCheckmark(SDL_Renderer *renderer, float x, float y, SDL_Color c) {
     setColor(renderer, c);
-    SDL_RenderLine(renderer, x, y + 4.0f, x + 3.0f, y + 7.0f);
-    SDL_RenderLine(renderer, x + 3.0f, y + 7.0f, x + 8.0f, y + 1.0f);
-    SDL_RenderLine(renderer, x, y + 5.0f, x + 3.0f, y + 8.0f);
-    SDL_RenderLine(renderer, x + 3.0f, y + 8.0f, x + 8.0f, y + 2.0f);
+    const float px = std::floor(x);
+    const float py = std::floor(y);
+    SDL_RenderLine(renderer, px, py + 4.0f, px + 3.0f, py + 7.0f);
+    SDL_RenderLine(renderer, px + 3.0f, py + 7.0f, px + 8.0f, py + 1.0f);
+    SDL_RenderLine(renderer, px, py + 5.0f, px + 3.0f, py + 8.0f);
+    SDL_RenderLine(renderer, px + 3.0f, py + 8.0f, px + 8.0f, py + 2.0f);
 }
 
 void drawRadioDot(SDL_Renderer *renderer, float cx, float cy, SDL_Color c) {
-    SDL_FRect dot { cx - 2.0f, cy - 2.0f, 5.0f, 5.0f };
+    SDL_FRect dot { std::floor(cx) - 2.0f, std::floor(cy) - 2.0f, 5.0f, 5.0f };
     fillRect(renderer, dot, c);
 }
 
 void drawSubmenuArrow(SDL_Renderer *renderer, float x, float cy, SDL_Color c) {
     setColor(renderer, c);
+    const float bx = std::floor(x);
+    const float by = std::floor(cy);
     for (int i = 0; i < 4; ++i) {
-        const float px = x + static_cast<float>(i);
-        SDL_RenderLine(renderer, px, cy - static_cast<float>(3 - i), px, cy + static_cast<float>(3 - i));
+        const float px = bx + static_cast<float>(i);
+        SDL_RenderLine(renderer, px, by - static_cast<float>(3 - i), px, by + static_cast<float>(3 - i));
     }
 }
 
@@ -1071,7 +1075,7 @@ void LinuxMenuBar::render(SDL_Renderer *renderer, int winW, int winH, const Linu
             fillRect(renderer, { hr.x, 1.0f, hr.w, static_cast<float>(kBarHeight - 2) },
                      active ? kColHover : kColBtnHover);
         }
-        const float ty = (static_cast<float>(kBarHeight - 1 - kCharH)) * 0.5f;
+        const float ty = std::floor(static_cast<float>(kBarHeight - kCharH) * 0.5f);
         drawText(renderer, hr.x + kHeaderPadX, ty, kTopMenus[i].title,
                  active ? kColAccentCyan : kColText);
     }
